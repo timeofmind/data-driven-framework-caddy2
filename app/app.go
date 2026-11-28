@@ -40,6 +40,7 @@ import (
 	_ "github.com/timeofmind/data-driven-framework-go/listener/media"
 	"github.com/timeofmind/data-driven-framework-go/listener/payment"
 	_ "github.com/timeofmind/data-driven-framework-go/listener/paypal"
+	_ "github.com/timeofmind/data-driven-framework-go/listener/reserved"
 	_ "github.com/timeofmind/data-driven-framework-go/listener/s3"
 	_ "github.com/timeofmind/data-driven-framework-go/listener/shipping"
 	_ "github.com/timeofmind/data-driven-framework-go/listener/sql"
