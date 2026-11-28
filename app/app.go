@@ -212,11 +212,17 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		cfg.Logger = slog.Default()
 	}
 	// The commerce classes and pages (shop) join an app that sells something.
-	m, err := shop.Load(frameworkSources(files)...)
+	// the components the app uses come first: a class of the app's own by the same
+	// name replaces a component's
+	usedModel, err := man.Uses.Model()
+	if err != nil {
+		return nil, fmt.Errorf("app.yaml: %w", err)
+	}
+	m, err := shop.Load(append(usedModel, frameworkSources(files)...)...)
 	if err != nil {
 		return nil, err
 	}
-	pages, err := shop.LoadSite(m, pageFiles...)
+	pages, err := shop.LoadSiteWith(m, man.Uses.Pages, pageFiles...)
 	if err != nil {
 		return nil, err
 	}
