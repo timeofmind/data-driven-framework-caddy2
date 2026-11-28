@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	webux "github.com/timeofmind/data-driven-framework-go/web-ux"
 	"gopkg.in/yaml.v3"
 )
 
@@ -27,6 +28,7 @@ import (
 //	signup: {enabled: true, intro: "Shown above the sign-up form"}
 //	password_reset: {class: PasswordReset, expires: 1h}   # /forgot and /reset (see reset.go)
 //	nav: [calendar, walks, routes]   # page names in the main navigation
+//	layout: {shell: top_bar, regions: {…}, phone: {…}}   # the declared shell (optional)
 type Manifest struct {
 	Name     string   `yaml:"name"`
 	Tagline  string   `yaml:"tagline"`
@@ -48,6 +50,10 @@ type Manifest struct {
 		Expires string `yaml:"expires"`
 	} `yaml:"password_reset"`
 	Nav []string `yaml:"nav"`
+	// Layout is the declared shell: the frame, what each of its regions holds
+	// and what differs on a phone, as data (the framework draws it, unless the
+	// theme has a layout.html of its own). See the framework's layout as data.
+	Layout *webux.Layout `yaml:"layout"`
 	// ImageHosts are origins the pages may load pictures from besides the
 	// app's own (a media bucket's: https://bucket.s3.amazonaws.com); they
 	// go into the pages' Content Security Policy.

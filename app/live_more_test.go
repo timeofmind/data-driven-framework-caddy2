@@ -28,7 +28,7 @@ func TestThreadPresentation(t *testing.T) {
 	for _, want := range []string{
 		`<section class="view list thread" data-view="thread" data-dd-push>`,
 		`<ol class="thread">`,
-		`<li data-dd-id="` + id + `" data-dd-visibility="private">`,
+		`<li data-dd-id="` + id + `" data-dd-visibility="private" data-dd-values="{`, // the row's typed values (framework v0.74.0)
 		`<p class="mine" data-dd-field="name">`,
 		`<p class="theirs num" data-dd-field="distance_km">`,
 		`<p class="theirs" data-dd-field="visibility"><span class="tag tag-private">`,
