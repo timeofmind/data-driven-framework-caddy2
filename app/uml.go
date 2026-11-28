@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"fmt"
 	"html"
 	"net/http"
@@ -29,6 +30,10 @@ func (a *App) serveUML(rq *request, rest string) {
 	w := rq.w
 	if rest == "" {
 		a.umlIndex(rq)
+		return
+	}
+	if rest == "index.json" {
+		a.umlJSON(rq)
 		return
 	}
 	key, raw := rest, false
@@ -60,10 +65,16 @@ func (a *App) serveUML(rq *request, rest string) {
 		a.url(a.cfg.UMLPath+"/"+key), html.EscapeString(text), mermaidScript)
 }
 
-func (a *App) umlIndex(rq *request) {
-	w := rq.w
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	ds := uml.Catalogue(a.Model, a.Pages, a.Reg.Routing)
+// umlCatalogue lists the app's diagrams, the overviews before the classes', without
+// the framework's own classes.
+func (a *App) umlCatalogue() []uml.Diagram {
+	all := uml.Catalogue(a.Model, a.Pages, a.Reg.Routing)
+	ds := all[:0]
+	for _, d := range all {
+		if !frameworkClass(strings.TrimPrefix(d.Key, "class:")) {
+			ds = append(ds, d)
+		}
+	}
 	sort.SliceStable(ds, func(i, j int) bool {
 		ci, cj := strings.HasPrefix(ds[i].Key, "class:"), strings.HasPrefix(ds[j].Key, "class:")
 		if ci != cj {
@@ -71,6 +82,34 @@ func (a *App) umlIndex(rq *request) {
 		}
 		return ds[i].Title < ds[j].Title
 	})
+	return ds
+}
+
+// umlJSON answers every diagram with its Mermaid text in one document
+// (<uml path>/index.json), for a tool that draws them itself.
+func (a *App) umlJSON(rq *request) {
+	type diagram struct {
+		Key         string `json:"key"`
+		Title       string `json:"title"`
+		Description string `json:"description"`
+		Mermaid     string `json:"mermaid"`
+	}
+	out := []diagram{}
+	for _, d := range a.umlCatalogue() {
+		_, text, ok := uml.Render(d.Key, a.Model, a.Pages, a.Reg.Routing)
+		if !ok {
+			continue
+		}
+		out = append(out, diagram{d.Key, d.Title, d.Description, a.withoutFrameworkClasses(text)})
+	}
+	rq.w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	json.NewEncoder(rq.w).Encode(map[string]any{"app": a.man.Name, "diagrams": out})
+}
+
+func (a *App) umlIndex(rq *request) {
+	w := rq.w
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	ds := a.umlCatalogue()
 	var b strings.Builder
 	fmt.Fprintf(&b, `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>UML — %s</title>
 <style>body{margin:0;font:15px system-ui,sans-serif;color:#1a1a1a;background:#fff}main{max-width:48rem;margin:0 auto;padding:24px 20px}h1{font-size:1.4rem}h2{font-size:1rem;margin-top:1.6em;color:#666}ul{list-style:none;padding:0}li{padding:8px 0;border-bottom:1px solid #eee}a{color:#0a58ca;text-decoration:none}a:hover{text-decoration:underline}.d{color:#666;font-size:.9em}@media (prefers-color-scheme:dark){body{color:#eee;background:#111}li{border-color:#333}a{color:#8ab4f8}h2,.d{color:#aaa}}</style>
@@ -78,9 +117,6 @@ func (a *App) umlIndex(rq *request) {
 		html.EscapeString(a.man.Name), html.EscapeString(a.man.Name))
 	section := ""
 	for _, d := range ds {
-		if frameworkClass(strings.TrimPrefix(d.Key, "class:")) {
-			continue
-		}
 		s := "Overview"
 		if strings.HasPrefix(d.Key, "class:") {
 			s = "One class and its neighbours"

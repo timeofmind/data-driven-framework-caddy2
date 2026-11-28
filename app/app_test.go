@@ -566,6 +566,13 @@ func TestUML(t *testing.T) {
 		strings.Contains(body, "FrameworkSession") {
 		t.Errorf("class diagram page: %d", code)
 	}
+	code, body, _ = b.get("/uml/index.json")
+	var all struct {
+		Diagrams []struct{ Key, Title, Mermaid string }
+	}
+	if err := json.Unmarshal([]byte(body), &all); code != 200 || err != nil || len(all.Diagrams) < 2 || all.Diagrams[0].Mermaid == "" {
+		t.Fatalf("uml index.json: %d %v %s", code, err, body)
+	}
 	code, body, hdr = b.get("/uml/class.mmd")
 	if code != http.StatusOK || !strings.HasPrefix(body, "classDiagram") || !strings.HasPrefix(hdr.Get("Content-Type"), "text/plain") {
 		t.Errorf("mermaid text: %d %q", code, hdr.Get("Content-Type"))

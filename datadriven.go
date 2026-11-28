@@ -80,7 +80,8 @@ type Handler struct {
 	// address, the banner's link ("on": none).
 	Staging string `json:"staging,omitempty"`
 	// UML serves the app's UML diagrams at this path; UMLAdmins limits
-	// them to admins.
+	// them to admins. <path>/index.json answers them all as Mermaid
+	// text in one document, for a tool that draws them itself.
 	UML       string `json:"uml,omitempty"`
 	UMLAdmins bool   `json:"uml_admins,omitempty"`
 	// Cluster joins this node to the others (see app.ClusterConfig).
