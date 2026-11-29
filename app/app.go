@@ -32,7 +32,9 @@ import (
 	"github.com/timeofmind/data-driven-framework-go/listener/appbuilder"
 	"github.com/timeofmind/data-driven-framework-go/listener/cloudflare"
 	"github.com/timeofmind/data-driven-framework-go/listener/hooks"
+	_ "github.com/timeofmind/data-driven-framework-go/listener/elasticsearch"
 	_ "github.com/timeofmind/data-driven-framework-go/listener/http"
+	_ "github.com/timeofmind/data-driven-framework-go/listener/openapi"
 	_ "github.com/timeofmind/data-driven-framework-go/listener/image"
 	"github.com/timeofmind/data-driven-framework-go/listener/imap"
 	"github.com/timeofmind/data-driven-framework-go/listener/llm"
@@ -403,6 +405,27 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 			}
 			return rec.ID(), nil
 		},
+		// For a destination that keeps a copy of the app's records elsewhere (a
+		// search index): the records already there, a batch at a time in id order.
+		Each: func(ctx context.Context, class string, after int64, limit int) ([]map[string]any, error) {
+			h, err := reg.Class(class)
+			if err != nil {
+				return nil, err
+			}
+			recs, err := h.List(ctx, runtime.Query{Where: []runtime.Cond{{Field: "id", Op: ">", Value: after}}, OrderBy: "id", Limit: limit})
+			if err != nil {
+				return nil, err
+			}
+			out := make([]map[string]any, len(recs))
+			for i, r := range recs {
+				vals := map[string]any{}
+				for k, v := range r.Values {
+					vals[k] = v
+				}
+				out[i] = vals
+			}
+			return out, nil
+		},
 		Find: func(ctx context.Context, class, slot string, value any) ([]int64, error) {
 			recs, err := reg.MustClass(class).List(ctx, runtime.Query{Where: []runtime.Cond{runtime.Eq(slot, value)}, Limit: 1000})
 			if err != nil {
@@ -622,6 +645,11 @@ func (a *App) readyListener(l listener.Listener) error {
 				return err
 			}
 		}
+	}
+	// A destination with work of its own to do once it is ready (a search index
+	// made and filled with the records already there); on the leader alone.
+	if b, ok := l.(interface{ Begin(context.Context) }); ok {
+		b.Begin(a.bg)
 	}
 	if pl, ok := l.(*payment.Listener); ok {
 		if pl.BaseURL() == "" {
