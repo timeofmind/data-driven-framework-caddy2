@@ -36,12 +36,12 @@ listeners:
   db:     {type: sqlite, dsn: %q}
   copies: {type: s3, bucket: club-copies, give_up_after: 1h}
   coach:  {type: llm, providers: claude, claude_model: claude-haiku-5-5, max_tokens: 50, templates: llm}
-  stripe: {type: stripe, mode: test, brand_name: "Walk Club", currency: CAD, templates: pay}
+  pay:    {type: payment, brand_name: "Walk Club", currency: CAD, templates: pay}
 routes:
   default: {source: db, flows_to: [db]}
   Route: {source: db, flows_to: [db, copies]}
 `, filepath.Join(dir, "club.db"))), 0o644)
-	// What a payment's route hands its processor: one template per step.
+	// What a payment's route hands the payment listener: one template per step.
 	os.MkdirAll(filepath.Join(dir, "pay"), 0o755)
 	for name, src := range payTemplates {
 		os.WriteFile(filepath.Join(dir, "pay", name+".yaml"), []byte(src), 0o644)
@@ -49,12 +49,14 @@ routes:
 	return dir
 }
 
-// payTemplates make a payment record's message to its processor, by what
-// the route asks of it (the framework has no payment code: a payment is a
-// record routed to a processor's listener, as shop_payment_test.go there).
+// payTemplates make a payment record's message to the payment listener, by
+// what the route asks of it and naming the provider the payment holds (the
+// framework has no payment code: a payment is a record routed to the
+// listener, as shop_payment_test.go there).
 var payTemplates = map[string]string{
 	"start": `
 action: start
+provider: "{{.record.provider}}"
 amount_cents: "{{.record.amount_cents}}"
 currency: "{{.record.currency}}"
 description: "{{.record.description}}"
@@ -64,6 +66,7 @@ cancel_url: "{{.base_url}}/_dd/pay/payments/{{.record.id}}/cancel"
 `,
 	"capture": `
 action: capture
+provider: "{{.record.provider}}"
 provider_order_id: "{{.record.provider_order_id}}"
 approval_token: "{{.record.approval_token}}"
 amount_cents: "{{.record.amount_cents}}"
@@ -72,6 +75,7 @@ reference: "{{.class}}-{{.record.id}}"
 `,
 	"refund": `
 action: refund
+provider: "{{.record.provider}}"
 capture_id: "{{.record.capture_id}}"
 amount_cents: "{{if .record.refund_cents}}{{.record.refund_cents}}{{else}}{{.record.amount_cents}}{{end}}"
 currency: "{{.record.currency}}"
@@ -79,14 +83,14 @@ reference: "{{.class}}-{{.record.id}}"
 `,
 }
 
-// payRoute is a payment class's route to a processor's listener: started
+// payRoute is a payment class's route to the payment listener: started
 // while new, captured once approved, refunded when a refund is asked for.
 func payRoute(class string, listeners ...string) string {
 	out := "  " + class + ":\n    source: db\n    flows_to:\n      - db\n"
 	for _, l := range listeners {
-		out += fmt.Sprintf(`      - {listener: %[1]s, on: [create, update], when: "provider == '%[1]s' and status == 'new'", template: start}
-      - {listener: %[1]s, on: [update], when: "provider == '%[1]s' and status == 'approved'", template: capture}
-      - {listener: %[1]s, on: [update], when: "provider == '%[1]s' and status == 'refund'", template: refund}
+		out += fmt.Sprintf(`      - {listener: %[1]s, on: [create, update], when: "status == 'new'", template: start}
+      - {listener: %[1]s, on: [update], when: "status == 'approved'", template: capture}
+      - {listener: %[1]s, on: [update], when: "status == 'refund'", template: refund}
 `, l)
 	}
 	return out

@@ -43,10 +43,10 @@ func stubListener(t *testing.T, a *App, name string, answer func(m *endpoint.Mes
 	o.Dest = &stubEndpoint{answer: answer}
 }
 
-// checkoutFixture is the services fixture with a Payment class routed to its
-// processors' listeners — stripe (test mode) and square (waiting for its
-// keys) — and a page whose form makes one. A processor's webhook is taken by
-// its listener, and the payments it names are marked.
+// checkoutFixture is the services fixture with a Payment class routed to the
+// payment listener (pay: test mode, no processor turned on yet) and a page
+// whose form makes one. A processor's webhook is taken by the listener, and
+// the payments it names are marked.
 func checkoutFixture(t *testing.T) string {
 	t.Helper()
 	dir := servicesFixture(t, true)
@@ -77,14 +77,12 @@ classes:
       - {name: hooked, type: boolean, read_only: true}
 `), 0o644)
 	os.WriteFile(filepath.Join(dir, "routing", "pay.yaml"), []byte(`
-listeners:
-  square: {type: square, mode: live, environment: sandbox, brand_name: "Walk Club", currency: CAD, templates: pay}
 routes:
-`+payRoute("Payment", "stripe", "square")+`
+`+payRoute("Payment", "pay")+`
 emits:
-  stripe-hook:
-    - {to: stripe, give: {action: "'hook'", body: body, form: form}}
-  stripe:
+  pay-hook:
+    - {to: pay, give: {action: "'hook'", provider: provider, body: body, form: form}}
+  pay:
     - {to: record, class: Payment, key: provider_order_id, each: references, then: update, give: {hooked: "true"}}
     - record
 `), 0o644)
@@ -103,7 +101,8 @@ interface_views:
 	return dir
 }
 
-// Payment Checkout holds the processors (checked with each processor), the
+// Payment Checkout holds every processor as a card with a tick box, closed
+// until ticked (the ones ticked are checked with their processor), the
 // store's country and the countries it sells to, shipping (none by
 // default) and the methods' words; the pay form draws the methods; a payer
 // coming back from the processor finishes the payment at /_dd/pay.
@@ -120,7 +119,8 @@ func TestPaymentCheckout(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("Payment Checkout: %d\n%s", code, body)
 	}
-	for _, want := range []string{`id="processors"`, `id="svc-stripe"`, `id="svc-square"`, `id="store"`, `id="shipping"`, `id="methods"`, "Test mode:",
+	for _, want := range []string{`id="processors"`, `id="svc-pay-stripe"`, `id="svc-pay-square"`, `id="svc-pay-paypal"`, `id="svc-pay-mollie"`, `id="svc-pay-amazonpay"`,
+		`id="svc-pay-klarna"`, `id="svc-pay-razorpay"`, `id="svc-pay-mercadopago"`, `name="use_square" value="1">`, `data-dd-show-if="use_square=1" hidden`, `id="store"`, `id="shipping"`, `id="methods"`, "Test mode:",
 		`name="no_shipping" value="1" checked`, `<option value="CA">Canada</option>`, `Set in the app's routing file: CAD.`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page lacks %q", want)
@@ -133,10 +133,10 @@ func TestPaymentCheckout(t *testing.T) {
 		t.Error("the page asks for the store's country")
 	}
 
-	// The pay form: the one processor that is open, in test mode — nothing
-	// charged; square, waiting for its keys, is not a way to pay yet.
+	// The pay form: test mode with no processor turned on — one stand-in way
+	// to pay, and nothing charged.
 	_, body, _ = b.get("/pay")
-	if !strings.Contains(body, `class="dd-pay-method" data-kind="stripe" data-flow="test"`) || !strings.Contains(body, "Test mode: nothing will be charged.") ||
+	if !strings.Contains(body, `class="dd-pay-method" data-kind="test" data-flow="test"`) || !strings.Contains(body, "Test mode: nothing will be charged.") ||
 		strings.Contains(body, `data-kind="square"`) || strings.Contains(body, `id="f-provider"`) {
 		t.Fatalf("the payment step in test mode:\n%s", body)
 	}
@@ -197,29 +197,27 @@ func TestPaymentCheckout(t *testing.T) {
 		t.Fatalf("an unknown payment: %d", code)
 	}
 
-	// Square given its keys, live: its account is asked about (the listener's
-	// action verify); a location in USD is refused against the store's CAD.
-	if err := a.Reg.Unconfigured("square"); err == nil {
-		t.Fatal("square waits for its keys")
-	}
-	if code, body, _ := b.post("/admin/checkout", url.Values{"op": {"service"}, "listener": {"square"},
-		"s_access_token": {"tok"}, "s_location_id": {"L1"}}); code != http.StatusSeeOther {
+	// Square ticked and given its keys, live: the listener is asked about its
+	// account (action verify, the provider named); a location in USD is
+	// refused against the store's CAD.
+	if code, body, _ := b.post("/admin/checkout", url.Values{"op": {"service"}, "listener": {"pay"}, "s_mode": {"live"},
+		"use_square": {"1"}, "s_square_access_token": {"tok"}, "s_square_location_id": {"L1"}, "s_square_environment": {"sandbox"}}); code != http.StatusSeeOther {
 		t.Fatalf("square: %d %s", code, extractAlert(body))
 	}
-	if s := a.Reg.Settings("square"); s["currency"] != "CAD" || s["access_token"] != "tok" || a.Reg.Unconfigured("square") != nil {
-		t.Fatalf("saving the card opens it, and keeps the store's currency: %v %v", s, a.Reg.Unconfigured("square"))
+	if s := a.Reg.Settings("pay"); s["currency"] != "CAD" || s["providers"] != "square" || s["square_access_token"] != "tok" || s["mode"] != "live" || a.Reg.Unconfigured("pay") != nil {
+		t.Fatalf("saving the cards keeps the ones ticked as the listener's providers, and the store's currency: %v %v", s, a.Reg.Unconfigured("pay"))
 	}
 	var asked []string
-	stubListener(t, a, "square", func(m *endpoint.Message) (endpoint.Reply, error) {
-		asked = append(asked, string(m.Kind)+" "+m.Text("action"))
+	stubListener(t, a, "pay", func(m *endpoint.Message) (endpoint.Reply, error) {
+		asked = append(asked, string(m.Kind)+" "+m.Text("action")+" "+m.Text("provider"))
 		return endpoint.Reply{"status": "verified", "name": "Walk Club", "country": "US", "currency": "USD", "currencies": []string{"USD"}, "test": true}, nil
 	})
 	_, body, _ = b.get("/admin/checkout")
-	if len(asked) != 1 || asked[0] != "ask verify" {
-		t.Errorf("the processor is asked one thing, whether its keys work: %v", asked)
+	if len(asked) != 1 || asked[0] != "ask verify square" {
+		t.Errorf("the listener is asked one thing, whether the processor's keys work: %v", asked)
 	}
 	for _, want := range []string{"✓ Connected to Walk Club (sandbox) · United States · USD", "square&#39;s location takes USD only", "square&#39;s account is in United States, but the store is in Canada", "<strong>Live:</strong>",
-		"Test mode: no processor is called", "Webhook: the app has no https address for the processor to call"} {
+		`name="use_square" value="1" checked`, "Webhook: the app has no https address for the processor to call"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page lacks %q", want)
 		}
@@ -228,64 +226,60 @@ func TestPaymentCheckout(t *testing.T) {
 	if code, _, _ := b.post("/admin/checkout", url.Values{"op": {"methods"}, "label_square": {"Card"}, "note_square": {"Visa or Mastercard"}, "button": {"Pay"}}); code != http.StatusSeeOther {
 		t.Fatalf("methods: %d", code)
 	}
-	// The offer is the routing's: each processor the class flows to that is
-	// open, in the route's order, under its listener's name.
+	// The offer is the owner's: the processors ticked at the payment listener
+	// the class flows to, by the name a payment's provider takes.
 	o := a.payOffer("Payment")
-	if o == nil || len(o.Methods) != 2 || o.Test || o.Default != "stripe" ||
-		o.Methods[0].Value != "stripe" || o.Methods[0].Flow != "test" ||
-		o.Methods[1].Value != "square" || o.Methods[1].Kind != "square" || o.Methods[1].Flow != "redirect" ||
-		o.Methods[1].Label != "Card" || o.Methods[1].Note != "Visa or Mastercard" || o.Methods[1].Submit != "Pay" {
+	if o == nil || len(o.Methods) != 1 || o.Test || o.Default != "square" ||
+		o.Methods[0].Value != "square" || o.Methods[0].Kind != "square" || o.Methods[0].Flow != "redirect" ||
+		o.Methods[0].Label != "Card" || o.Methods[0].Note != "Visa or Mastercard" || o.Methods[0].Submit != "Pay" {
 		t.Fatalf("the offer: %+v", o)
 	}
 	if a.payOffer("Route") != nil {
-		t.Error("a class that flows to no processor is offered no way to pay")
+		t.Error("a class that flows to no payment listener is offered no way to pay")
 	}
 }
 
-// A processor's own card: Amazon Pay given its keys opens, and the pages
-// admit its script; without them it waits, and the policy is the app's own.
+// A processor's own card: Amazon Pay ticked and given its keys, live, and the
+// pages admit its script; unticked, or without its keys, the policy is the
+// app's own.
 func TestAmazonPayPolicy(t *testing.T) {
 	if os.Getenv("DDF_TEST_MYSQL_DSN") != "" {
 		t.Skip("the routed fixture is SQLite")
 	}
 	dir := servicesFixture(t, true)
-	os.WriteFile(filepath.Join(dir, "routing", "pay.yaml"), []byte(`
-listeners:
-  amazonpay: {type: amazonpay}
-`), 0o644)
 	a, srv := newServicesApp(t, dir, []byte("a-token-key-shared-by-the-nodes"))
 	b := newBrowser(t, srv)
 	b.signup("admin@example.com", "Admin")
-	if _, sb, _ := b.get("/admin/services"); strings.Contains(sb, `id="svc-amazonpay"`) || strings.Contains(sb, `id="svc-stripe"`) || !strings.Contains(sb, `href="/admin/checkout"`) {
+	if _, sb, _ := b.get("/admin/services"); strings.Contains(sb, `id="svc-pay"`) || strings.Contains(sb, `id="svc-pay-amazonpay"`) || !strings.Contains(sb, `href="/admin/checkout"`) {
 		t.Errorf("Service Configuration leaves the processors to Payment Checkout:\n%s", sb)
 	}
 	_, body, _ := b.get("/admin/checkout")
-	for _, want := range []string{`id="svc-amazonpay"`, `name="s_merchant_id"`, `<textarea id="f-s_private_key"`, `name="s_mode"`, "Accounts in:"} {
+	for _, want := range []string{`id="svc-pay-amazonpay"`, `name="s_amazonpay_merchant_id"`, `<textarea id="f-s_amazonpay_private_key"`, `name="s_mode"`, "Accounts in:"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page lacks %q", want)
 		}
 	}
-	if _, _, h := b.get("/"); a.Reg.Unconfigured("amazonpay") == nil || strings.Contains(h.Get("Content-Security-Policy"), "amazon") {
-		t.Fatalf("without its keys Amazon Pay waits, and the CSP is the app's own: %v %s", a.Reg.Unconfigured("amazonpay"), h.Get("Content-Security-Policy"))
+	if _, _, h := b.get("/"); strings.Contains(h.Get("Content-Security-Policy"), "amazon") {
+		t.Fatalf("Amazon Pay is not turned on, and the CSP is the app's own: %s", h.Get("Content-Security-Policy"))
 	}
 	key, _ := rsa.GenerateKey(rand.Reader, 2048)
 	pemKey := string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))
-	code, body, _ := b.post("/admin/checkout", url.Values{"op": {"service"}, "listener": {"amazonpay"},
-		"s_merchant_id": {"A1M"}, "s_store_id": {"amzn1.application-oa2-client.x"}, "s_public_key_id": {"SANDBOX-K"}, "s_private_key": {pemKey},
-		"s_mode": {"live"}, "s_environment": {"sandbox"}}) // said by the admin, never guessed
+	code, body, _ := b.post("/admin/checkout", url.Values{"op": {"service"}, "listener": {"pay"}, "use_amazonpay": {"1"},
+		"s_amazonpay_merchant_id": {"A1M"}, "s_amazonpay_store_id": {"amzn1.application-oa2-client.x"}, "s_amazonpay_public_key_id": {"SANDBOX-K"}, "s_amazonpay_private_key": {pemKey},
+		"s_mode": {"live"}, "s_amazonpay_environment": {"sandbox"}}) // said by the admin, never guessed
 	if code != http.StatusSeeOther {
 		t.Fatalf("save amazonpay: %d\n%s", code, extractAlert(body))
 	}
-	if err := a.Reg.Unconfigured("amazonpay"); err != nil {
-		t.Fatalf("amazonpay: %v", err)
+	if err := a.Reg.Unconfigured("pay"); err != nil {
+		t.Fatalf("the payment listener with amazonpay: %v", err)
 	}
 	if _, _, h := b.get("/"); !strings.Contains(h.Get("Content-Security-Policy"), "script-src 'self' https://static-na.payments-amazon.com") || !strings.Contains(h.Get("Content-Security-Policy"), "frame-src https://www.youtube-nocookie.com https://player.vimeo.com https://static-na.payments-amazon.com") {
 		t.Fatalf("the CSP admits Amazon Pay: %s", h.Get("Content-Security-Policy"))
 	}
-	if code, body, _ := b.post("/admin/checkout", url.Values{"op": {"service"}, "listener": {"amazonpay"}, "s_merchant_id": {"A1M"}, "clear_private_key": {"1"}}); code != http.StatusSeeOther {
+	if code, body, _ := b.post("/admin/checkout", url.Values{"op": {"service"}, "listener": {"pay"}, "s_mode": {"live"}, "use_amazonpay": {"1"}, "s_amazonpay_merchant_id": {"A1M"}, "clear_amazonpay_private_key": {"1"}}); code != http.StatusSeeOther {
 		t.Fatalf("forget the key: %d\n%s", code, extractAlert(body))
 	}
-	if _, _, h := b.get("/"); a.Reg.Unconfigured("amazonpay") == nil || strings.Contains(h.Get("Content-Security-Policy"), "amazon") {
+	if _, _, h := b.get("/"); a.Reg.Unconfigured("pay") == nil || strings.Contains(h.Get("Content-Security-Policy"), "amazon") {
 		t.Fatalf("the CSP is the app's own again: %s", h.Get("Content-Security-Policy"))
 	}
 }
@@ -348,7 +342,7 @@ interface_views:
 		t.Fatalf("checkout: %d %s", code, extractAlert(body))
 	}
 	_, body, _ = b.get(op)
-	if !strings.Contains(body, `class="dd-pay-method" data-kind="stripe" data-flow="test"`) {
+	if !strings.Contains(body, `class="dd-pay-method" data-kind="test" data-flow="test"`) {
 		t.Fatalf("the payment step on the order:\n%s", body)
 	}
 	code, body, loc := b.post(op, url.Values{"_view": {"pay"}})
@@ -424,8 +418,8 @@ interface_views:
 			t.Errorf("the payment step lacks %q", want)
 		}
 	}
-	if !strings.Contains(body, `data-kind="stripe"`) {
-		t.Error("the processor is offered beside the offline ways to pay")
+	if strings.Contains(body, `data-kind="test"`) {
+		t.Error("no stand-in test method is offered beside the offline ways to pay")
 	}
 	if code, body, _ := ann.post(op, url.Values{"_view": {"pay"}, "provider": {"offline_etransfer"}}); code != http.StatusSeeOther {
 		t.Fatalf("pay by e-Transfer: %d %s", code, extractAlert(body))
@@ -488,17 +482,23 @@ interface_views:
 }
 
 // A processor's webhook: no session and no CSRF token. It is pushed onto the
-// routing layer as it came, under <listener>-hook, and the routing says who
-// takes it: here the processor's listener, which says which payments it
-// names, and those payments, which are marked. The answer is 200 whatever
-// became of it; one addressed to no payment listener is not found, and a
-// GET is not taken.
+// routing layer as it came, under <listener>-hook, with the provider it is
+// addressed to, and the routing says who takes it: here the payment
+// listener, which says which payments it names, and those payments, which
+// are marked. The answer is 200 whatever became of it; one addressed to no
+// payment listener, or to a provider not in use, is not found, and a GET is
+// not taken.
 func TestPayHook(t *testing.T) {
 	if os.Getenv("DDF_TEST_MYSQL_DSN") != "" {
 		t.Skip("the routed fixture is SQLite")
 	}
 	a, srv := newServicesApp(t, checkoutFixture(t), []byte("a-token-key-shared-by-the-nodes"))
 	ctx := context.Background()
+	admin := newBrowser(t, srv)
+	admin.signup("admin@example.com", "Admin")
+	if code, body, _ := admin.post("/admin/checkout", url.Values{"op": {"service"}, "listener": {"pay"}, "use_stripe": {"1"}, "s_stripe_secret_key": {"sk_test_x"}}); code != http.StatusSeeOther {
+		t.Fatalf("stripe ticked: %d %s", code, extractAlert(body))
+	}
 	members, pays := a.Reg.MustClass("Member"), a.Reg.MustClass("Payment")
 	ann := members.New(map[string]any{"email": "ann@example.com", "pw": "longenough1", "name": "Ann"})
 	if err := members.Save(ctx, ann); err != nil {
@@ -514,8 +514,8 @@ func TestPayHook(t *testing.T) {
 		}
 	}
 	var handed []*endpoint.Message
-	real := endpointOf[endpoint.Endpoint](t, a, "stripe")
-	stubListener(t, a, "stripe", func(m *endpoint.Message) (endpoint.Reply, error) {
+	real := endpointOf[endpoint.Endpoint](t, a, "pay")
+	stubListener(t, a, "pay", func(m *endpoint.Message) (endpoint.Reply, error) {
 		handed = append(handed, m)
 		return endpoint.Try(real, ctx, m)
 	})
@@ -524,13 +524,13 @@ func TestPayHook(t *testing.T) {
 		method, path string
 		want         int
 	}{
-		{"POST", "/_dd/pay/hook/stripe", http.StatusOK},
-		{"POST", "/_dd/pay/hook/pay/stripe", http.StatusOK}, // the address of a webhook set up when one listener held the processors
-		{"POST", "/_dd/pay/hook/square", http.StatusOK},     // the routing names no one to take square's: dropped, and answered
-		{"POST", "/_dd/pay/hook/nope", http.StatusNotFound}, // no such listener
-		{"POST", "/_dd/pay/hook/coach", http.StatusNotFound},
+		{"POST", "/_dd/pay/hook/pay/stripe", http.StatusOK},
+		{"POST", "/_dd/pay/hook/pay/square", http.StatusNotFound},  // a processor not in use
+		{"POST", "/_dd/pay/hook/pay", http.StatusNotFound},         // no provider named
+		{"POST", "/_dd/pay/hook/nope/stripe", http.StatusNotFound}, // no such listener
+		{"POST", "/_dd/pay/hook/coach/stripe", http.StatusNotFound},
 		{"POST", "/_dd/pay/hook/", http.StatusNotFound},
-		{"GET", "/_dd/pay/hook/stripe", http.StatusNotFound},
+		{"GET", "/_dd/pay/hook/pay/stripe", http.StatusNotFound},
 	} {
 		req, _ := http.NewRequest(c.method, srv.URL+c.path, strings.NewReader(event))
 		req.Header.Set("Content-Type", "application/json")
@@ -543,8 +543,8 @@ func TestPayHook(t *testing.T) {
 			t.Errorf("%s %s: %d, want %d", c.method, c.path, resp.StatusCode, c.want)
 		}
 	}
-	if len(handed) != 2 || handed[0].Kind != endpoint.Ask || handed[0].Text("action") != "hook" || handed[0].Text("body") != event {
-		t.Fatalf("the processor's listener is handed each webhook addressed to it, as it came: %d", len(handed))
+	if len(handed) != 1 || handed[0].Kind != endpoint.Ask || handed[0].Text("action") != "hook" || handed[0].Text("provider") != "stripe" || handed[0].Text("body") != event {
+		t.Fatalf("the payment listener is handed the webhook, as it came and with the provider it is for: %d", len(handed))
 	}
 	got, _ := pays.Load(ctx, named.ID())
 	left, _ := pays.Load(ctx, other.ID())

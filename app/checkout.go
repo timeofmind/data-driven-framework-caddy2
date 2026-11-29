@@ -18,19 +18,21 @@ import (
 
 // Payment Checkout (the framework's docs/commerce.md, "Payment Checkout"):
 // the admin page of an app that takes payments, in the order an owner sets
-// it up — the payment processors (each a listener of the routing, its card
-// moved here from Service Configuration and checked with its processor), the
-// store (its country, its currency — the payment listeners' own setting —
+// it up — the payment processors (every one the payment listener has, a card
+// each with a tick box, closed until ticked; the ones ticked are checked with
+// their processor), the
+// store (its country, its currency — the payment listener's own setting —
 // and the countries it sells to, checked against the processors), shipping
 // (none by default; the countries shipped to and the shipping service), and
 // what the payer sees. The store's settings are kept as the services' are,
-// under _checkout (pay.go); the currency and store name are each payment
+// under _checkout (pay.go); the currency and store name are the payment
 // listener's.
 //
-// Which processors there are is the routing's: one listener per processor.
-// What a processor takes and where is the payment package's directory; what
-// its account is, and whether its keys work, is asked of it (Registry.Ask,
-// action verify).
+// The routing says only that the app takes payments (a payment listener).
+// Which processors are in use is the owner's, ticked here and kept as that
+// listener's settings. What a processor takes and where is the payment
+// package's directory; what its account is, and whether its keys work, is
+// asked of the listener (Registry.Ask, action verify).
 
 const (
 	checkoutPath      = "/admin/checkout"
@@ -58,7 +60,7 @@ func (a *App) checkoutOffered() bool {
 }
 
 // storeOwned are the payment listeners' settings the Store part holds: not
-// shown on a processor's card, and not forgotten when that card is saved.
+// shown among the processors, and not forgotten when they are saved.
 var storeOwned = map[string]bool{"currency": true, "brand_name": true}
 
 type providerCheck struct {
@@ -172,25 +174,29 @@ func (a *App) fillCheckout(ctx context.Context, pg *checkoutPage) {
 	}
 	cv := a.checkoutValues()
 	pg.Checks = map[string]providerCheck{}
-	// The processors that are open take payments; one still waiting for its
-	// keys is on the page to be given them, and is checked against nothing.
 	var kinds []providerKind
 	for _, n := range payNames {
 		sv := views[n]
 		sv.Fields, sv.Advanced = withoutStoreOwned(sv.Fields), withoutStoreOwned(sv.Advanced)
-		typ := a.Reg.Routing.Listeners[n].Type
-		if c := payment.Countries(typ); len(c) > 0 {
-			sv.Summary += " Accounts in: " + strings.Join(c, ", ") + "."
-		}
-		if note := payment.CountriesNote(typ); note != "" {
-			sv.Summary += " " + note
+		for i := range sv.Providers {
+			typ := sv.Providers[i].Type
+			if c := payment.Countries(typ); len(c) > 0 {
+				sv.Providers[i].Countries = "Accounts in: " + strings.Join(c, ", ")
+				if note := payment.CountriesNote(typ); note != "" {
+					sv.Providers[i].Countries += " — " + note
+				}
+			} else if note := payment.CountriesNote(typ); note != "" {
+				sv.Providers[i].Countries = note
+			}
 		}
 		pg.Processors = append(pg.Processors, sv)
 		if !a.outletOpen(n) {
 			continue
 		}
 		pg.Live = pg.Live || a.payMode(n) == "live"
-		kinds = append(kinds, providerKind{listener: n, name: n, kind: typ})
+		for _, pv := range a.payProviders(n) {
+			kinds = append(kinds, providerKind{listener: n, name: pv.Name, kind: pv.Kind})
+		}
 	}
 	accounts := a.verifyProviders(ctx, kinds)
 	// The store
@@ -232,13 +238,6 @@ func (a *App) fillCheckout(ctx context.Context, pg *checkoutPage) {
 			bits = append(bits, "The keys don't work: "+acc.err.Error())
 		case acc.skipped != "":
 			bits = append(bits, acc.skipped)
-		case acc.account == nil && a.payMode(k.name) == "test":
-			// TODO(listeners): in test mode the keys an admin gave used to
-			// be checked all the same (a provider opened from them for the
-			// asking). An endpoint in test mode calls no processor, and the
-			// server opens none itself: its action verify would have to
-			// check the keys it holds when it has some.
-			bits = append(bits, "Test mode: no processor is called, so its keys are not checked until it is live.")
 		case acc.account == nil:
 			bits = append(bits, "Can't be checked until a payment is made: its keys are only used at checkout.")
 		default:
@@ -266,7 +265,7 @@ func (a *App) fillCheckout(ctx context.Context, pg *checkoutPage) {
 		}
 		if !payment.TakesCurrency(k.kind, st.Currency) {
 			ok = false
-			pg.Problems = append(pg.Problems, fmt.Sprintf("%s doesn't take %s: choose another currency, or take it out of the app's routing.", key, st.Currency))
+			pg.Problems = append(pg.Problems, fmt.Sprintf("%s doesn't take %s: choose another currency, or untick it.", key, st.Currency))
 		}
 		if st.Country != "" && !payment.InCountry(k.kind, st.Country) {
 			pg.Problems = append(pg.Problems, fmt.Sprintf("%s has no accounts in %s.", key, shop.CountryName(st.Country)))
@@ -275,7 +274,7 @@ func (a *App) fillCheckout(ctx context.Context, pg *checkoutPage) {
 		// webhook, pushed onto the routing layer: pay.go). Without it a
 		// waiting payment is settled when its payer comes back, or when the
 		// routing has the processor asked about it (a route's every).
-		if a.payMode(k.name) == "live" && acc.err == nil {
+		if a.payMode(k.listener) == "live" && acc.err == nil {
 			switch ws, asked := a.payHookSaid(k.name); {
 			case !asked:
 				bits = append(bits, "· Webhook: not set up yet.")
@@ -287,20 +286,9 @@ func (a *App) fillCheckout(ctx context.Context, pg *checkoutPage) {
 		}
 		pg.Checks[key] = providerCheck{OK: ok, Text: strings.Join(bits, " ")}
 	}
-	// TODO(listeners): the framework's service-card template (web-ux
-	// templates/services.html) shows a check on a provider's card only
-	// (index $checks .Name inside range .Providers), and a processor is now a
-	// service of its own with no providers: the card needs to show
-	// index $checks .S.Name. Until it does, the check is said with the
-	// card's summary, and a failing one among the page's problems.
-	for i := range pg.Processors {
-		c, has := pg.Checks[pg.Processors[i].Name]
-		if !has {
-			continue
-		}
-		pg.Processors[i].Summary = strings.TrimSpace(pg.Processors[i].Summary + " " + c.Text)
-		if acc := accounts[pg.Processors[i].Name]; acc.err != nil {
-			pg.Problems = append(pg.Problems, pg.Processors[i].Name+": the keys don't work: "+acc.err.Error())
+	for _, k := range kinds {
+		if acc := accounts[k.name]; acc.err != nil {
+			pg.Problems = append(pg.Problems, k.name+": the keys don't work: "+acc.err.Error())
 		}
 	}
 	if st.Country == "" {
@@ -388,10 +376,11 @@ type accountCheck struct {
 	skipped string
 }
 
-// verifyProviders asks each processor that is open about its account, at
-// once: the question is put to its listener (action verify), which answers
-// verified with the account, or unverified when the processor cannot be
-// asked (or is not called at all: test mode).
+// verifyProviders asks the payment listener about each processor in use, at
+// once (action verify, the provider named): it answers verified with the
+// account, or unverified when the processor cannot be asked. The provider's
+// settings are sent with the question, so the keys are tried even in test
+// mode, when the listener calls no processor for a payment.
 func (a *App) verifyProviders(ctx context.Context, kinds []providerKind) map[string]accountCheck {
 	out := map[string]accountCheck{}
 	var mu sync.Mutex
@@ -403,7 +392,7 @@ func (a *App) verifyProviders(ctx context.Context, kinds []providerKind) map[str
 		go func(k providerKind) {
 			defer wg.Done()
 			var c accountCheck
-			reply, err := a.Reg.Ask(ctx, k.listener, map[string]any{"action": "verify"})
+			reply, err := a.Reg.Ask(ctx, k.listener, map[string]any{"action": "verify", "provider": k.name, "settings": a.providerSettingsOf(k)})
 			switch {
 			case err != nil:
 				c.err = errors.New(a.redactFor(k.listener, err.Error()))
@@ -417,6 +406,19 @@ func (a *App) verifyProviders(ctx context.Context, kinds []providerKind) map[str
 		}(k)
 	}
 	wg.Wait()
+	return out
+}
+
+// providerSettingsOf are a provider's own settings as the listener holds
+// them, without its name before each (stripe_secret_key: secret_key), and
+// the processor it is.
+func (a *App) providerSettingsOf(k providerKind) map[string]any {
+	out := map[string]any{"type": k.kind}
+	for key, v := range a.Reg.Settings(k.listener) {
+		if rest, ok := strings.CutPrefix(key, k.name+"_"); ok && rest != "type" && v != "" {
+			out[rest] = v
+		}
+	}
 	return out
 }
 
@@ -473,9 +475,9 @@ func (a *App) saveCheckout(rq *request) (anchor, msg string, err error) {
 				if len(cur) != 3 {
 					return "", "", errors.New("choose the store's currency")
 				}
-				for _, p := range payNames {
-					if a.outletOpen(p) && !payment.TakesCurrency(a.Reg.Routing.Listeners[p].Type, cur) {
-						return "", "", fmt.Errorf("%s doesn't take %s: choose another currency", p, cur)
+				for _, pv := range a.payProviders(n) {
+					if !payment.TakesCurrency(pv.Kind, cur) {
+						return "", "", fmt.Errorf("%s doesn't take %s: choose another currency", pv.Name, cur)
 					}
 				}
 				if err := a.storeSetting(ctx, rq.p.ID, n, "currency", cur, false); err != nil {
@@ -545,7 +547,12 @@ func (a *App) saveCheckout(rq *request) (anchor, msg string, err error) {
 		return "offline", "Saved the other ways to pay.", nil
 	case "methods":
 		v := map[string]string{"default": strings.TrimSpace(f.Get("default")), "button": strings.TrimSpace(f.Get("button"))}
-		names := append([]string{}, payNames...)
+		var names []string
+		for _, n := range payNames {
+			for _, pv := range a.payProviders(n) {
+				names = append(names, pv.Name)
+			}
+		}
 		for _, m := range payment.OfflineMethods() {
 			names = append(names, m.Name)
 		}
@@ -601,15 +608,26 @@ func (a *App) reopenWith(ctx context.Context, name string, changed map[string]*s
 	}
 }
 
-// redactFor takes a listener's secrets out of a message about it (a
-// processor's answer that repeats the key it was given), so no key reaches
-// a page or the log.
+// redactFor takes a listener's secrets — its own and its providers' — out of
+// a message about it (a processor's answer that repeats the key it was
+// given), so no key reaches a page or the log.
 func (a *App) redactFor(name string, msg string) string {
 	own := map[string]string{}
 	settings := a.Reg.Settings(name)
-	for _, st := range infosByType()[a.Reg.Routing.Listeners[name].Type].Settings {
+	info := infosByType()[a.Reg.Routing.Listeners[name].Type]
+	for _, st := range info.Settings {
 		if st.Secret {
 			own[st.Name] = settings[st.Name]
+		}
+	}
+	for _, np := range info.ProvidersOf(settings) {
+		if np.Provider == nil {
+			continue
+		}
+		for _, st := range np.Provider.Settings {
+			if st.Secret {
+				own[np.Name+"_"+st.Name] = settings[np.Name+"_"+st.Name]
+			}
 		}
 	}
 	return redact(msg, own)

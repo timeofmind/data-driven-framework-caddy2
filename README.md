@@ -80,10 +80,11 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
   action: `verify`, `list`, `put`, `delete`, `check`, `fulfil`), each once (`FrameworkDnsAdded`, `dd_dns_added`), so one an admin
   deleted is offered, not added back. An app's own page at that path keeps it; the
   server's is then at `/admin/_dns`.
-- **Payment Checkout** (`/admin/checkout`, with a payment processor's listener in the
-  routing — `paypal`, `stripe`, `mollie`, `square`, `amazonpay`, `klarna`, `razorpay` or
-  `mercadopago`, one listener per processor; the framework's `docs/commerce.md`): each
-  processor's card (moved off Service Configuration, which links here), each one open
+- **Payment Checkout** (`/admin/checkout`, when the routing names a `payment` listener;
+  the framework's `docs/commerce.md`): every processor that listener has (PayPal, Stripe,
+  Mollie, Square, Amazon Pay, Klarna, Razorpay, Mercado Pago) is a card with a tick box,
+  closed until it is ticked; the ones ticked are the listener's providers. The cards
+  are here and not on Service Configuration (which links here). Each processor in use is
   asked about its account on every visit (`Registry.Ask`, action `verify`: the keys work;
   Square's location and Stripe's account give their country and currency) and for its
   webhook (action `ensure_webhook`, on the leader), the store's country, currency (each
@@ -97,11 +98,12 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
 - **The framework's orders** (`shop`): an app whose model has a `sold:` class gets the
   commerce classes (`shop.Load`), the cart, order, orders and admin order pages for the
   paths it doesn't have pages at (`shop.LoadSite`), and `ShopPayment` routed to each
-  payment processor's listener its routing names (`shop.Route`: started while `new`,
-  captured once `approved`, refunded on `refund`, asked about while it waits on its payer).
+  payment listener its routing names (`shop.Route`: started while `new`,
+  captured once `approved`, refunded on `refund`, asked about while it waits on its payer),
+  each message naming the provider the payment is for.
 - **The payment step** (`pay.go`): the server takes no payment itself. A form creating a
-  record whose route flows to payment listeners offers one way to pay per listener that
-  is open, named as the routing names it, with the offline ways the store turned on
+  record whose route flows to the payment listener offers one way to pay per processor
+  its owner ticked, with the offline ways the store turned on
   (`ux.Engine.Pay`); saved, it goes to the payment page `/_dd/pay/<resource>/<id>`, which
   follows the payment with `pay.js` and sends the payer to the processor. The processor
   returns the payer to `/_dd/pay/<resource>/<id>/return` (the `return_url` the route's
@@ -109,9 +111,10 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
   token for the signed-in payer whose payment it is (never an offline one; the payer can't
   write a payment's status themselves) — a save the route sends on to be captured — and
   `/cancel`; where the payer then goes is a path of the app only. A processor's webhook,
-  `POST /_dd/pay/hook/<listener>`, is pushed onto the routing layer as it came
-  (`Registry.Push`, under `<listener>-hook`): the routing's `emits` says who takes it —
-  the processor's listener, which says which payments it names, and those payments.
+  `POST /_dd/pay/hook/<listener>/<provider>`, is pushed onto the routing layer as it came,
+  with the provider it is for (`Registry.Push`, under `<listener>-hook`): the routing's
+  `emits` says who takes it — the payment listener, which says which payments it names,
+  and those payments.
 - **The admin area** is the same in every app and styled by its theme: Service
   Configuration, **Media** (`/admin/media`) and **Admins** (`/admin/admins`) are the
   server's three sections (with **Sign-in**, **Bot Protection** and **DNS** when the app has them), and the app names its own in `admin.yaml` beside `app.yaml`

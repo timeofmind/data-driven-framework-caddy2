@@ -534,7 +534,7 @@ func openRegistry(m *model.Model, man *Manifest, cfg Config) (*runtime.Registry,
 	if err != nil {
 		return nil, err
 	}
-	if err := shop.Route(rt, m); err != nil { // an app's ShopPayment goes to its payment processors' listeners
+	if err := shop.Route(rt, m); err != nil { // an app's ShopPayment goes to its payment listener
 		return nil, err
 	}
 	// A destination the routing names without all its settings (a bucket
@@ -1015,8 +1015,9 @@ const amazonPayHosts = "https://static-na.payments-amazon.com https://static-eu.
 
 // csp is the page's Content Security Policy: the app's own origin alone —
 // pictures also from its media library (MediaPublic) and its image_hosts —
-// and, while the routing's Amazon Pay listener is open (given its keys on
-// Payment Checkout), Amazon Pay's hosts for its button.
+// and, while Amazon Pay is a processor in use at the payment listener, live
+// and open (ticked and given its keys on Payment Checkout), Amazon Pay's
+// hosts for its button.
 func (a *App) csp() string {
 	img := "img-src 'self' data:"
 	if o := origin(a.cfg.MediaPublic); o != "" {
@@ -1028,8 +1029,11 @@ func (a *App) csp() string {
 		}
 	}
 	for _, name := range a.payListenerNames() {
-		if a.Reg.Routing.Listeners[name].Type == "amazonpay" {
-			if a.outletOpen(name) {
+		if !a.outletOpen(name) || a.payMode(name) != "live" {
+			continue
+		}
+		for _, pv := range a.payProviders(name) {
+			if pv.Kind == "amazonpay" {
 				return "default-src 'self'; " + img + " " + amazonPayHosts + "; style-src 'self'; script-src 'self' " + amazonPayHosts +
 					"; frame-src " + videoHosts + " " + amazonPayHosts + "; connect-src 'self' " + amazonPayHosts + "; form-action 'self' " + amazonPayHosts + "; frame-ancestors 'none'; base-uri 'none'"
 			}

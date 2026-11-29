@@ -28,29 +28,43 @@ import (
 // payment is marked approved with the processor's token — a save like any
 // other, which the routing sends to the processor to capture.
 //
-// Nothing here takes a payment. A processor is a listener of the routing
-// (type paypal, stripe, mollie … — the listeners repository's payment
-// package), a payment is a record that flows to it by the class's route, and
-// what the processor says is kept on the record by the framework. The server
-// only reads the routing to say which ways to pay there are, pushes what
-// comes in from outside (a webhook) onto the routing layer, and asks a
-// processor a question of its own (do the keys work; send your webhooks
-// here) through Registry.Ask.
+// Nothing here takes a payment, and nothing here knows how a processor is
+// spoken to. The routing names one payment listener (type payment — the
+// listeners repository's payment package), which holds the processors its
+// owner turned on as providers. A payment is a record that flows to it by
+// the class's route, naming the provider it is for, and what comes back is
+// kept on the record by the framework. The server only reads the listener's
+// settings to say which ways to pay there are, pushes what comes in from
+// outside (a webhook) onto the routing layer, and asks the listener a
+// question of its own (do these keys work; send your webhooks here) through
+// Registry.Ask.
 
 const payPath = "/_dd/pay"
 
-// isPaymentType reports whether a listener type is a payment processor's.
-func isPaymentType(typ string) bool {
-	for _, t := range payment.Types() {
-		if t == typ {
-			return true
+// isPaymentType reports whether a listener type is the payment listener's.
+func isPaymentType(typ string) bool { return typ == payment.GatewayType }
+
+// payProvider is a processor a payment listener's owner turned on: the name
+// a payment's provider holds, and the processor it is (the same, unless the
+// settings give <name>_type).
+type payProvider struct{ Name, Kind string }
+
+// payProviders are the processors in use at a payment listener, in the order
+// its settings give them.
+func (a *App) payProviders(name string) []payProvider {
+	settings := a.Reg.Settings(name)
+	var out []payProvider
+	for _, p := range listener.ProviderNames(settings["providers"]) {
+		kind := strings.TrimSpace(settings[p+"_type"])
+		if kind == "" {
+			kind = p
 		}
+		out = append(out, payProvider{Name: p, Kind: kind})
 	}
-	return false
+	return out
 }
 
-// payListenerNames are the routing's payment listeners — one per processor —
-// sorted by name.
+// payListenerNames are the routing's payment listeners, sorted by name.
 func (a *App) payListenerNames() []string {
 	if a.Reg.Routing == nil {
 		return nil
@@ -89,20 +103,21 @@ func (a *App) payListenersFor(class string) []string {
 	return out
 }
 
-// payMode is a payment listener's mode as it is opened: test (its setting,
-// or a staging copy, which charges nothing) or live.
+// payMode is a payment listener's mode as it is opened: test (until its
+// owner says live, and always on a staging copy) or live.
 func (a *App) payMode(name string) string {
-	if listener.Staging() || strings.TrimSpace(a.Reg.Settings(name)["mode"]) == "test" {
+	if listener.Staging() || strings.TrimSpace(a.Reg.Settings(name)["mode"]) != "live" {
 		return "test"
 	}
 	return "live"
 }
 
 // payOffer is what a form creating a record of class offers the payer: each
-// processor the class flows to that is open, named as the routing names its
-// listener (the value the payment's provider slot takes, which the route's
-// when reads), then the offline ways to pay the store turned on. nil for a
-// class that flows to no payment listener.
+// processor turned on at the payment listener the class flows to, by the
+// name the payment's provider slot takes, then the offline ways to pay the
+// store turned on. In test mode with no processor turned on there is one
+// stand-in way to pay, which charges nothing. nil for a class that flows to
+// no payment listener.
 func (a *App) payOffer(class string) *ux.PayOffer {
 	names := a.payListenersFor(class)
 	if len(names) == 0 {
@@ -113,33 +128,43 @@ func (a *App) payOffer(class string) *ux.PayOffer {
 	live := false
 	for _, name := range names {
 		if !a.outletOpen(name) {
-			continue // waiting for its keys: not a way to pay yet
+			continue // not open with its settings: not a way to pay yet
 		}
-		m := payment.MethodFor(name, a.Reg.Routing.Listeners[name].Type)
-		if a.payMode(name) == "test" {
-			m.Flow = "test"
-		} else {
-			live = true
+		test := a.payMode(name) == "test"
+		live = live || !test
+		provs := a.payProviders(name)
+		if o.Default == "" {
+			o.Default = strings.TrimSpace(a.Reg.Settings(name)["default"])
 		}
-		label, note := m.Label, m.Note
-		if v := words["label_"+m.Name]; v != "" {
-			label = v
+		if len(provs) == 0 && test {
+			o.Methods = append(o.Methods, ux.PayMethod{Value: "test", Kind: "test", Label: "Test payment", Note: "Test mode: nothing will be charged.", Flow: "test", Submit: "Pay (test — nothing charged)"})
+			continue
 		}
-		if v := words["note_"+m.Name]; v != "" {
-			note = v
+		for _, pv := range provs {
+			m := payment.MethodFor(pv.Name, pv.Kind)
+			if test {
+				m.Flow = "test"
+			}
+			label, note := m.Label, m.Note
+			if v := words["label_"+m.Name]; v != "" {
+				label = v
+			}
+			if v := words["note_"+m.Name]; v != "" {
+				note = v
+			}
+			pm := ux.PayMethod{Value: m.Name, Kind: m.Kind, Label: label, Note: note, Flow: m.Flow}
+			switch m.Flow {
+			case "redirect", "button":
+				pm.Submit = "Continue to " + label
+			case "test":
+				pm.Submit = "Pay (test — nothing charged)"
+				pm.Note = note + " Test mode: nothing will be charged."
+			}
+			if v := words["button"]; v != "" {
+				pm.Submit = v
+			}
+			o.Methods = append(o.Methods, pm)
 		}
-		pm := ux.PayMethod{Value: m.Name, Kind: m.Kind, Label: label, Note: note, Flow: m.Flow}
-		switch m.Flow {
-		case "redirect", "button":
-			pm.Submit = "Continue to " + label
-		case "test":
-			pm.Submit = "Pay (test — nothing charged)"
-			pm.Note = note + " Test mode: nothing will be charged."
-		}
-		if v := words["button"]; v != "" {
-			pm.Submit = v
-		}
-		o.Methods = append(o.Methods, pm)
 	}
 	o.Test = len(o.Methods) > 0 && !live
 	// The offline ways to pay the store turned on (an e-Transfer, in person …).
@@ -161,7 +186,14 @@ func (a *App) payOffer(class string) *ux.PayOffer {
 	if len(o.Methods) == 0 {
 		return nil
 	}
-	if o.Default == "" {
+	if len(o.Methods) > 1 && o.Methods[0].Kind == "test" {
+		o.Methods = o.Methods[1:] // offline methods offered: no stand-in beside them
+	}
+	ok := false
+	for _, m := range o.Methods {
+		ok = ok || m.Value == o.Default
+	}
+	if !ok {
 		o.Default = o.Methods[0].Value
 	}
 	return o
@@ -181,11 +213,12 @@ func (a *App) paymentClassByResource(res string) *model.Class {
 }
 
 // payHookPath is where processors' webhooks reach the app:
-// /_dd/pay/hook/<listener> (payHookURL).
+// /_dd/pay/hook/<listener>/<provider>.
 const payHookPath = payPath + "/hook/"
 
-// payHookURL is where a payment listener's processor is to send its events
-// ("" when the app has no https address a processor could call).
+// payHookURL is the address given to a payment listener for its processors'
+// events ("" when the app has no https address a processor could call). The
+// listener puts the provider's name after it for each processor.
 func (a *App) payHookURL(name string) string {
 	base := strings.TrimRight(a.cfg.BaseURL, "/")
 	if !strings.HasPrefix(base, "https://") {
@@ -194,27 +227,24 @@ func (a *App) payHookURL(name string) string {
 	return base + a.url(payHookPath) + url.PathEscape(name)
 }
 
-// payHook takes a processor's webhook and pushes it onto the routing layer
-// under the name <listener>-hook, as it came: its raw body and its form
-// values. Who takes it is the routing's (emits) — by convention the
-// processor's own listener, which says which payments the webhook names, and
-// the payments so named. Nothing of it is believed or acted on here.
+// payHook takes a processor's webhook, at /_dd/pay/hook/<listener>/<provider>,
+// and pushes it onto the routing layer under the name <listener>-hook, as it
+// came: the provider it is addressed to, its raw body and its form values.
+// Who takes it is the routing's (emits) — by convention the payment
+// listener, which says which payments the webhook names, and the payments so
+// named. Nothing of it is believed or acted on here.
 //
 // Nothing is signed in and no CSRF token is asked for; the answer is 200 for
-// anything addressed to a payment listener of the routing — whatever became
-// of it, so the processor doesn't retry — and 404 otherwise. The older
-// address /_dd/pay/hook/<listener>/<provider>, from when one listener held
-// several processors, is taken as the processor's: a webhook set up then
-// still arrives.
+// anything addressed to a provider in use at a payment listener of the
+// routing — whatever became of it, so the processor doesn't retry — and 404
+// otherwise.
 func (a *App) payHook(w http.ResponseWriter, r *http.Request, rest string) {
-	name := ""
-	if r.Method == http.MethodPost && a.Reg.Routing != nil {
-		if parts := strings.Split(strings.Trim(rest, "/"), "/"); len(parts) <= 2 {
-			for _, p := range parts {
-				if isPaymentType(a.Reg.Routing.Listeners[p].Type) {
-					name = p
-					break
-				}
+	name, provider := "", ""
+	if parts := strings.Split(strings.Trim(rest, "/"), "/"); r.Method == http.MethodPost && a.Reg.Routing != nil && len(parts) == 2 &&
+		isPaymentType(a.Reg.Routing.Listeners[parts[0]].Type) {
+		for _, pv := range a.payProviders(parts[0]) {
+			if pv.Name == parts[1] {
+				name, provider = parts[0], pv.Name
 			}
 		}
 	}
@@ -234,24 +264,24 @@ func (a *App) payHook(w http.ResponseWriter, r *http.Request, rest string) {
 	pushed := name + "-hook"
 	if _, registered := a.Reg.Routing.Emits[pushed]; !registered {
 		a.log.Warn("payment webhook: the routing names no one to take it (emits: "+pushed+"); dropped", "listener", name)
-	} else if err := a.Reg.Push(r.Context(), pushed, map[string]any{"body": body, "form": form}); err != nil {
-		a.log.Warn("payment webhook", "listener", name, "error", err)
+	} else if err := a.Reg.Push(r.Context(), pushed, map[string]any{"provider": provider, "body": body, "form": form}); err != nil {
+		a.log.Warn("payment webhook", "listener", name, "provider", provider, "error", err)
 	} else {
-		a.log.Info("payment webhook", "listener", name)
+		a.log.Info("payment webhook", "listener", name, "provider", provider)
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Write([]byte("ok\n"))
 }
 
-// payHookState is what each payment listener's processor said of its
-// webhook to the app, as last asked: "" when it is in place, else why not.
+// payHookState is what each processor in use said of its webhook to the app,
+// as last asked, by provider name: "" when it is in place, else why not.
 type payHookState struct {
 	mu   sync.Mutex
 	said map[string]string
 	kick chan struct{}
 }
 
-// payHookSaid is what is known of a listener's webhook; ok is false when
+// payHookSaid is what is known of a provider's webhook; ok is false when
 // its processor has not been asked yet.
 func (a *App) payHookSaid(name string) (string, bool) {
 	a.payHooks.mu.Lock()
@@ -304,10 +334,10 @@ func (a *App) kickPayHooks() {
 	}
 }
 
-// ensurePayHooks asks each live processor to send its payment events to the
-// app (the endpoint's action ensure_webhook), and keeps what it said. It
-// reports whether every one could be asked (false: not the leader yet, or a
-// processor was away).
+// ensurePayHooks has the payment listener ask each processor in use to send
+// its payment events to the app (action ensure_webhook), and keeps what was
+// said. It reports whether every one could be asked (false: not the leader
+// yet, or a processor was away).
 func (a *App) ensurePayHooks(ctx context.Context) bool {
 	done := true
 	said := map[string]string{}
@@ -316,34 +346,36 @@ func (a *App) ensurePayHooks(ctx context.Context) bool {
 			continue
 		}
 		hookURL := a.payHookURL(name)
-		switch {
-		case a.payMode(name) == "test":
-			said[name] = "test mode: nothing is charged, so nothing waits on the processor"
-			continue
-		case hookURL == "":
-			said[name] = "the app has no https address for the processor to call"
-			continue
-		case len(a.Reg.Routing.Emits[name+"-hook"]) == 0:
-			said[name] = "the app's routing names no one to take it (emits: " + name + "-hook)"
-			continue
-		case !a.Reg.Leading():
-			done = false
-			continue
-		}
-		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		reply, err := a.Reg.Ask(cctx, name, map[string]any{"action": "ensure_webhook", "webhook_url": hookURL})
-		cancel()
-		switch {
-		case err != nil:
-			said[name] = "the processor refused the webhook: " + a.redactFor(name, err.Error())
-			a.log.Warn("a processor's webhook could not be set up", "listener", name, "error", said[name])
-			if !listener.IsPermanent(err) {
+		for _, pv := range a.payProviders(name) {
+			switch {
+			case a.payMode(name) == "test":
+				said[pv.Name] = "test mode: nothing is charged, so nothing waits on the processor"
+				continue
+			case hookURL == "":
+				said[pv.Name] = "the app has no https address for the processor to call"
+				continue
+			case len(a.Reg.Routing.Emits[name+"-hook"]) == 0:
+				said[pv.Name] = "the app's routing names no one to take it (emits: " + name + "-hook)"
+				continue
+			case !a.Reg.Leading():
 				done = false
+				continue
 			}
-		case replyText(reply["webhook"]) == "ok":
-			said[name] = ""
-		default:
-			said[name] = "this processor sends no webhooks"
+			cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			reply, err := a.Reg.Ask(cctx, name, map[string]any{"action": "ensure_webhook", "provider": pv.Name, "webhook_url": hookURL})
+			cancel()
+			switch {
+			case err != nil:
+				said[pv.Name] = "the processor refused the webhook: " + a.redactFor(name, err.Error())
+				a.log.Warn("a processor's webhook could not be set up", "listener", name, "provider", pv.Name, "error", said[pv.Name])
+				if !listener.IsPermanent(err) {
+					done = false
+				}
+			case replyText(reply["webhook"]) == "ok":
+				said[pv.Name] = ""
+			default:
+				said[pv.Name] = "this processor sends no webhooks"
+			}
 		}
 	}
 	a.payHooks.mu.Lock()

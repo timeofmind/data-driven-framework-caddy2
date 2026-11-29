@@ -472,7 +472,7 @@ func TestAPI(t *testing.T) {
 	if n, all := total("/api/v1/members?email__contains=nobody-has-this"), total("/api/v1/members"); n != all {
 		t.Errorf("email (read: owner) filtered: %v of %v", n, all)
 	}
-	if code, out := do("PATCH", "/api/v1/walks/"+id, `{"distance_km":-3}`, me.CSRF); code != 422 || out["fields"] == nil {
+	if code, out := do("PATCH", "/api/v1/walks/"+id, `{"distance_km":-3}`, me.CSRF); code != 422 || failureFields(out) == nil || len(out) != 1 {
 		t.Errorf("validation: %d %v", code, out)
 	}
 	if code, _ := do("DELETE", "/api/v1/walks/"+id, ``, me.CSRF); code != 204 {
@@ -480,7 +480,7 @@ func TestAPI(t *testing.T) {
 	}
 	// Changing the password takes the current one.
 	acct := "/api/v1/members/" + itoa(me.ID)
-	if code, out := do("PATCH", acct, `{"pw":"another long pw"}`, me.CSRF); code != 422 || out["fields"] == nil {
+	if code, out := do("PATCH", acct, `{"pw":"another long pw"}`, me.CSRF); code != 422 || failureFields(out) == nil {
 		t.Errorf("password change without the current one: %d %v", code, out)
 	}
 	if code, out := do("PATCH", acct, `{"pw":"another long pw","current_password":"long enough pw"}`, me.CSRF); code != 200 {
@@ -598,4 +598,11 @@ func endpointOf[T any](t *testing.T, a *App, name string) T {
 		t.Fatalf("listener %s is a %T", name, o.Dest)
 	}
 	return d
+}
+
+// failureFields are the fields of an answer's failure: {"error": {…, "fields": {…}}},
+// the one form an error is answered in.
+func failureFields(out map[string]any) any {
+	e, _ := out["error"].(map[string]any)
+	return e["fields"]
 }

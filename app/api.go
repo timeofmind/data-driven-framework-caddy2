@@ -435,11 +435,9 @@ func (a *App) apiError(rq *request, err error) {
 			he = &httpError{status: http.StatusInternalServerError, msg: "internal error"}
 		}
 	}
-	// The failure in its one form (runtime.ErrorJSON): what a script reads,
-	// and what the framework reports and logs. code, the HTTP status, stays
-	// beside it for scripts written before.
+	// The failure in its one form (runtime.ErrorJSON), and nothing beside
+	// it: what a script reads, and what the framework reports and logs.
 	body := runtime.ErrorJSON(runtime.FailureForStatus(he.status, he.msg, he.fields))
-	body["code"] = he.status
 	writeJSON(rq, he.status, body)
 }
 
