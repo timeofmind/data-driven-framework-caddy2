@@ -77,8 +77,11 @@ func (a *App) adoptGuest(rq *request, guest *runtime.Principal, account int64) e
 
 // sweepGuests removes a few guests idle for longer than guests.keep_for —
 // their row unchanged that long (a cart change changes it) — with
-// everything they own. Called opportunistically, as expired sessions are.
-func (a *App) sweepGuests(ctx context.Context) {
+// everything they own. Called opportunistically, as expired sessions are,
+// when a session is made: the one that session is for is left alone (a
+// guest made just before the second turned is not swept by their own first
+// request, however short keep_for is).
+func (a *App) sweepGuests(ctx context.Context, except int64) {
 	keep, err := a.man.guestKeepFor()
 	if err != nil || keep == 0 || !a.guestsOffered() {
 		return
@@ -91,6 +94,9 @@ func (a *App) sweepGuests(ctx context.Context) {
 	cut := time.Now().In(loc).Add(-keep).Format(timeLayout)
 	old, _ := a.auth.List(ctx, runtime.Query{Where: []runtime.Cond{{Field: au.Guest, Op: "notnull"}, {Field: "updated_at", Op: "<", Value: cut}}, Limit: 20})
 	for _, g := range old {
+		if g.ID() == except {
+			continue
+		}
 		a.endAllSessions(ctx, g.ID())
 		if err := a.auth.Delete(ctx, g.ID()); err != nil {
 			a.log.Warn("sweeping an idle guest", "id", g.ID(), "error", err)

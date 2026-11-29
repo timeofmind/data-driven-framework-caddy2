@@ -176,7 +176,7 @@ func (a *App) newSession(ctx context.Context, principalID int64) (string, error)
 	for _, o := range old {
 		a.sessions().Delete(ctx, o.ID())
 	}
-	a.sweepGuests(ctx)
+	a.sweepGuests(ctx, principalID)
 	return tok, nil
 }
 
