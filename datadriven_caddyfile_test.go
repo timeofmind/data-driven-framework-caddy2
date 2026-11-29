@@ -22,3 +22,25 @@ func TestCaddyfileDatabase(t *testing.T) {
 		}
 	}
 }
+
+// change_log names the log's directory and, after it, the most the log may
+// hold for the app: in memory, then on disk. Left out, the defaults stand.
+func TestCaddyfileChangeLog(t *testing.T) {
+	for src, want := range map[string][2]int64{
+		"datadriven {\n app /srv/a\n change_log /var/lib/dd/a\n}":          {0, 0},
+		"datadriven {\n app /srv/a\n change_log /var/lib/dd/a 8MB\n}":      {8 << 20, 0},
+		"datadriven {\n app /srv/a\n change_log /var/lib/dd/a 64MB 4GB\n}": {64 << 20, 4 << 30},
+	} {
+		h := &Handler{}
+		if err := h.UnmarshalCaddyfile(caddyfile.NewTestDispenser(src)); err != nil {
+			t.Fatalf("%s: %v", src, err)
+		}
+		if h.ChangeLog != "/var/lib/dd/a" || h.ChangeLogMemory != want[0] || h.ChangeLogDisk != want[1] {
+			t.Errorf("%s: %s, %d in memory, %d on disk", src, h.ChangeLog, h.ChangeLogMemory, h.ChangeLogDisk)
+		}
+	}
+	h := &Handler{}
+	if err := h.UnmarshalCaddyfile(caddyfile.NewTestDispenser("datadriven {\n app /srv/a\n change_log /var/lib/dd/a lots\n}")); err == nil {
+		t.Error("a size that is not one is refused")
+	}
+}

@@ -79,6 +79,13 @@ type Config struct {
 	// LogDir, when set, keeps the change log there: a save is safe once on
 	// disk, and the destinations catch up from it.
 	LogDir string
+	// LogMemory and LogDisk are the most the change log may hold for this
+	// app, in bytes (0: 16 MB and 1 GB). Many apps share a server, and when
+	// a database is away all of them hold what waits for it at once: in
+	// memory up to LogMemory (past it, on disk alone), on disk up to
+	// LogDisk (past it saves are refused, and said so; a quarter of it is
+	// logged as an error first).
+	LogMemory, LogDisk int64
 	// BaseURL is the site's public URL, for links in mail.
 	BaseURL string
 	// BotDefence is the edge's bot-defence solver script (bot_defence): on
@@ -277,7 +284,11 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	}
 	bg, cancel := context.WithCancel(context.Background())
 	if cfg.LogDir != "" {
-		lg, err := changelog.Open(cfg.LogDir, changelog.Options{ModelHash: m.Hash(), NoSync: true, AlertBytes: 1 << 30, HardBytes: 8 << 30,
+		disk := cfg.LogDisk
+		if disk <= 0 {
+			disk = 1 << 30
+		}
+		lg, err := changelog.Open(cfg.LogDir, changelog.Options{ModelHash: m.Hash(), NoSync: true, HeldBytes: cfg.LogMemory, AlertBytes: disk / 4, HardBytes: disk,
 			Alert: func(size int64) { cfg.Logger.Error("the change log is large: a destination is behind", "bytes", size) }})
 		if err != nil {
 			cancel()

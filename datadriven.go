@@ -66,6 +66,13 @@ type Handler struct {
 	// ChangeLog is the directory of the change log (saves are safe once on
 	// disk; destinations catch up from it).
 	ChangeLog string `json:"change_log,omitempty"`
+	// ChangeLogMemory and ChangeLogDisk are the most the change log may
+	// hold for this app (bytes; 0: the defaults, 16 MB and 1 GB): in
+	// memory, of changes waiting for a destination, before they are kept on
+	// disk alone; on disk, of the log and what waits beside it, before
+	// saves are refused.
+	ChangeLogMemory int64 `json:"change_log_memory,omitempty"`
+	ChangeLogDisk   int64 `json:"change_log_disk,omitempty"`
 	// BaseURL is the site's public URL, for links in mail.
 	BaseURL string `json:"base_url,omitempty"`
 	// BotDefence is the edge's bot-defence solver script (/siteprotect/hashcash.js)
@@ -121,6 +128,8 @@ func (h *Handler) Provision(ctx caddy.Context) error {
 		NoView:         h.View == "off",
 		NoTimers:       h.Timers == "off",
 		LogDir:         h.ChangeLog,
+		LogMemory:      h.ChangeLogMemory,
+		LogDisk:        h.ChangeLogDisk,
 		BaseURL:        h.BaseURL,
 		BotDefence:     h.BotDefence,
 		Staging:        h.Staging,
@@ -197,7 +206,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 //		uploads <dir> [<max size per file, e.g. 25MB>]
 //		token_key_file <path>
 //		view on|off
-//		change_log <dir>
+//		change_log <dir> [<most held in memory, e.g. 16MB> [<most on disk, e.g. 1GB>]]
 //		base_url <url>
 //		uml <path> [admins]
 //		cluster { self <name>; listen <addr>; node <name> <addr>...; certs <dir>; replicas <n> }
@@ -256,8 +265,19 @@ func (h *Handler) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {
 				return d.ArgErr()
 			}
 		case "change_log":
-			if !d.AllArgs(&h.ChangeLog) {
+			args := d.RemainingArgs()
+			if len(args) < 1 || len(args) > 3 {
 				return d.ArgErr()
+			}
+			h.ChangeLog = args[0]
+			for i, into := range []*int64{&h.ChangeLogMemory, &h.ChangeLogDisk} {
+				if len(args) > i+1 {
+					n, err := parseSize(args[i+1])
+					if err != nil {
+						return d.Errf("change_log: %v", err)
+					}
+					*into = n
+				}
 			}
 		case "cluster":
 			c := &app.ClusterConfig{}
