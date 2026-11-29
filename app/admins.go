@@ -224,6 +224,7 @@ func (a *App) adminsAdmin(rq *request) error {
 	if ok, err := a.adminSection(rq, a.adminsPath); !ok {
 		return err
 	}
+	a.forgetOldLinks(rq.ctx())
 	ctx := rq.ctx()
 	au := a.auth.Class.Auth
 	pg := adminsPage{Me: rq.p.Name, MyLevel: rq.p.Level, MinLevel: rq.p.Level + 1, MaxLevel: maxAdminLevel, Days: loginLinkDays, MaxDays: loginLinkMaxDays, LoginType: "text"}

@@ -175,8 +175,9 @@ routes:
 // An admin's sign-in link is a record of every app's model, and reaches its
 // admin as any record reaches mail: by the class's route to the app's mail
 // listener, which the server gives it when the routing has none. The
-// address is held on the record for that, and forgotten once its admin has
-// signed in through it.
+// address is held on the record for that alone — never by an app with no
+// listener to send it — and forgotten fifteen minutes later, or once its
+// admin has signed in through it.
 func TestAdminLinkMailed(t *testing.T) {
 	if os.Getenv("DDF_TEST_MYSQL_DSN") != "" {
 		t.Skip("the routed fixture is SQLite")
@@ -224,6 +225,17 @@ func TestAdminLinkMailed(t *testing.T) {
 	if r := a.linkFor(ctx, "bea@example.com"); r == nil || r.String("link") == "" {
 		t.Fatal("the address is held until its admin has it")
 	}
+	// Held past its time (a node that stopped before its timer): forgotten the
+	// next time the app looks, and at once when asked.
+	r := a.linkFor(ctx, "bea@example.com")
+	r.Values["renewed_at"] = time.Now().UTC().Add(-linkHeld - time.Minute).Format(timeLayout)
+	if err := a.loginLinks().Save(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	a.forgetOldLinks(ctx)
+	if r := a.linkFor(ctx, "bea@example.com"); r == nil || r.String("link") != "" {
+		t.Errorf("the address is still held after its time: %v", r.Values)
+	}
 	// Signed in through it: only the hash is kept.
 	fresh := newBrowser(t, srv)
 	if code, _, loc := fresh.post(strings.TrimPrefix(link, srv.URL), url.Values{"password": {"long enough pw"}}); code != http.StatusSeeOther {
@@ -236,5 +248,29 @@ func TestAdminLinkMailed(t *testing.T) {
 	case m = <-mails:
 		t.Errorf("mailed again: %+v", m)
 	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+// An app with no listener to mail a link never holds its address: only the
+// hash of its key is kept, from the start.
+func TestAdminLinkNotHeldWithoutMail(t *testing.T) {
+	if os.Getenv("DDF_TEST_MYSQL_DSN") != "" {
+		t.Skip("the routed fixture is SQLite")
+	}
+	a, srv := newServicesApp(t, servicesFixture(t, true), []byte("0123456789abcdef0123456789abcdef"))
+	owner := newBrowser(t, srv)
+	owner.signup("admin@example.com", "Admin")
+	bea := newBrowser(t, srv)
+	bea.signup("bea@example.com", "Bea")
+	code, body, _ := owner.post("/admin/admins", url.Values{"action": {"add"}, "login": {"bea@example.com"}, "level": {"2"}})
+	if code != http.StatusOK || inviteRE.FindStringSubmatch(body) == nil {
+		t.Fatalf("bea made an admin: %d\n%s", code, extractAlert(body))
+	}
+	r := a.linkFor(context.Background(), "bea@example.com")
+	if r == nil || r.String("token_hash") == "" {
+		t.Fatal("no link was made")
+	}
+	if r.String("link") != "" {
+		t.Errorf("the address is held though nothing will send it: %q", r.String("link"))
 	}
 }

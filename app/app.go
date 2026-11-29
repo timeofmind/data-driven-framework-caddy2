@@ -40,6 +40,7 @@ import (
 	_ "github.com/timeofmind/data-driven-framework-listeners/elasticsearch"
 	_ "github.com/timeofmind/data-driven-framework-listeners/httpget"
 	_ "github.com/timeofmind/data-driven-framework-listeners/image"
+	_ "github.com/timeofmind/data-driven-framework-listeners/imagefetch"
 	_ "github.com/timeofmind/data-driven-framework-listeners/imap"
 	_ "github.com/timeofmind/data-driven-framework-listeners/llm"
 	_ "github.com/timeofmind/data-driven-framework-listeners/mail"
@@ -227,6 +228,9 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	}
 	pages, err := shop.LoadSiteWith(m, man.Uses.Pages, pageFiles...)
 	if err != nil {
+		return nil, err
+	}
+	if err := noFrameworkViews(pages); err != nil {
 		return nil, err
 	}
 	// A staging copy's listeners are opened as listener.Staging says (one app
@@ -477,6 +481,9 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		a.setActivated(values[activatedSettings])
 	}
 	go a.watchSettings()
+	if a.auth != nil {
+		go a.forgetOldLinks(a.bg) // a link's address held past its time by a node that stopped
+	}
 	if cfg.Staging == "" {
 		a.startPayHooks(a.bg) // a staging copy charges nothing: no processor is told of it
 	}
@@ -546,6 +553,7 @@ func openRegistry(m *model.Model, man *Manifest, cfg Config) (*runtime.Registry,
 	if err := adminLinkRoute(rt, man.Name); err != nil { // an admin's sign-in link goes to its mail listener
 		return nil, err
 	}
+	imageFetchRoute(rt) // the Media page's pictures from an address are fetched by a listener
 	// A destination the routing names without all its settings (a bucket
 	// without its keys) is not a failed start: it waits, parking what flows
 	// to it, for an admin to configure it on the Service Configuration page

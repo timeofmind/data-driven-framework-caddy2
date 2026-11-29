@@ -32,7 +32,9 @@ import (
 // the Admins page by an admin of more authority (or by themselves while
 // they are still signed in). A new link replaces the old. Only the hash of
 // a link's key is kept (FrameworkAdminLink), so a link is shown once, when
-// it is made, and mailed to the admin where the app has a mail listener.
+// it is made, and mailed to the admin where the app has a mail listener —
+// for which alone its address is held on the record, for linkHeld at most,
+// in a class no page or API call can read.
 //
 // The operator's admin link (/_dd/admin?token=…, adminlink.go), minted with
 // the server's token key, stays as the way in when nobody has a link yet:
@@ -105,15 +107,60 @@ func (a *App) newLoginLink(rq *request, login string, days int, actor string) (s
 	link := a.publicBase(rq) + loginLinkPath + "?k=" + url.QueryEscape(key)
 	rec := h.New(map[string]any{"login": login, "token_hash": tokenHash(key), "days": int64(days),
 		"renewed_at": time.Now().UTC().Format(timeLayout), "made_by": actor})
-	if strings.Contains(login, "@") {
-		// Held for the route that sends it to its admin, until they have
-		// signed in through it (renewLoginLink).
+	held := strings.Contains(login, "@") && a.linkRouteOpen()
+	if held {
+		// Held for the route that sends it to its admin, and only while a
+		// listener is there to send it: forgotten linkHeld later, or when
+		// they sign in through it if that is sooner. Without such a route the
+		// address is never kept: it is shown once, to the admin who made it.
 		rec.Values["link"] = link
 	}
 	if err := h.Save(ctx, rec); err != nil {
 		return "", err
 	}
+	if held {
+		id := rec.ID()
+		time.AfterFunc(linkHeld, func() { a.forgetLink(context.Background(), id) })
+	}
 	return link, nil
+}
+
+// linkHeld is how long a link's address stays on its record for the route
+// that mails it: long enough for the mail to be handed over and tried again
+// a few times, and no longer. After it only the hash of the link's key is
+// kept, as for a link that was never mailed.
+const linkHeld = 15 * time.Minute
+
+// forgetLink takes a link's address off its record.
+func (a *App) forgetLink(ctx context.Context, id int64) {
+	h := a.loginLinks()
+	r, err := h.Load(ctx, id)
+	if err != nil || r == nil || r.String("link") == "" {
+		return
+	}
+	r.Values["link"] = nil
+	if err := h.Save(ctx, r); err != nil {
+		a.log.Error("a login link's address could not be forgotten", "login", r.String("login"), "error", err)
+	}
+}
+
+// forgetOldLinks takes off its record every link address held longer than
+// linkHeld: what a node that restarted meanwhile did not get to (its timers
+// went with it). Called when the app starts and when the Admins page is opened.
+func (a *App) forgetOldLinks(ctx context.Context) {
+	recs, err := a.loginLinks().List(ctx, runtime.Query{})
+	if err != nil {
+		return
+	}
+	for _, r := range recs {
+		if r.String("link") == "" {
+			continue
+		}
+		made, err := time.Parse(timeLayout, r.String("renewed_at"))
+		if err != nil || time.Since(made) > linkHeld {
+			a.forgetLink(ctx, r.ID())
+		}
+	}
 }
 
 // dropLoginLink ends a login's link (an admin removed).
@@ -230,7 +277,13 @@ func mailListener(rt *routing.Routing) string {
 // its record holds the address, and the class flows to a listener that is
 // open. Otherwise the link is only shown to the admin who made it.
 func (a *App) linkMailed(r *runtime.Record) bool {
-	if r == nil || r.String("link") == "" || a.Reg.Routing == nil {
+	return r != nil && r.String("link") != "" && a.linkRouteOpen()
+}
+
+// linkRouteOpen reports whether a link's address would be sent: the class
+// flows to a listener that is open.
+func (a *App) linkRouteOpen() bool {
+	if a.Reg.Routing == nil {
 		return false
 	}
 	rt, _ := a.Reg.Routing.RouteFor(adminLinkClass)

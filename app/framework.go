@@ -3,11 +3,13 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
 	"github.com/timeofmind/data-driven-framework-go/runtime"
 	"github.com/timeofmind/data-driven-framework-go/schema"
+	"github.com/timeofmind/data-driven-framework-go/ux"
 )
 
 // The server's own data — sessions, calendar-feed tokens, service settings,
@@ -79,7 +81,9 @@ classes:
       - {name: login, type: string, required: true, max: 200}
       - {name: token_hash, type: string, required: true, max: 64}
       # The address itself, for the route that sends it to its admin
-      # (adminLinkRoute); forgotten once they have signed in through it.
+      # (adminLinkRoute): kept only while a listener is there to send it,
+      # and forgotten fifteen minutes later (or when they sign in through
+      # it). No page may show a class of the framework's (noFrameworkViews).
       - {name: link, type: text}
       - {name: days, type: integer, required: true, min: 1, max: 365}
       - {name: renewed_at, type: datetime, required: true}
@@ -221,4 +225,23 @@ func (a *App) feedPrincipal(ctx context.Context, tok string) (int64, bool) {
 		return 0, false
 	}
 	return f.Int("principal_id"), true
+}
+
+// noFrameworkViews refuses a page that shows a class of the framework's own:
+// its sessions, its admins' sign-in links, the stored service settings. They
+// are the server's records, served by its own admin pages alone; the model
+// lets any signed-in person read them (it has no narrower word), so no page
+// of an app's may put them on show.
+func noFrameworkViews(site *ux.Site) error {
+	if site == nil {
+		return nil
+	}
+	for _, p := range site.Pages {
+		for _, v := range p.Views {
+			if v.Data != nil && frameworkClass(v.Data.Class) {
+				return fmt.Errorf("page %s: view %s shows %s, a class of the framework's own: an app's pages cannot", p.Name, v.Name, v.Data.Class)
+			}
+		}
+	}
+	return nil
 }

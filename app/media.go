@@ -161,6 +161,7 @@ func (a *App) mediaAdmin(rq *request) error {
 //	POST   /_dd/media/slot            {filename, content_type, size, alt, login} → the slot (media_id, url, upload_token)
 //	POST   /_dd/media/{id}/upload     the file as the body; X-Media-Slot: the slot's upload_token
 //	POST   /_dd/media/{id}/complete
+//	POST   /_dd/media/fetch           {url, alt} → the record of the picture at that address, fetched and kept (mediafetch.go)
 //	GET    /_dd/media?type=&after=
 //	GET    /_dd/media/{id}
 //	PATCH  /_dd/media/{id}            {alt, title}
@@ -219,6 +220,8 @@ func (a *App) mediaRoute(rq *request, parts []string) error {
 		return a.relay(rq, c, http.MethodGet, "/v1/media"+q, nil)
 	case len(parts) == 1 && parts[0] == "slot" && m == http.MethodPost:
 		return a.mediaSlot(rq, c)
+	case len(parts) == 1 && parts[0] == "fetch" && m == http.MethodPost:
+		return a.mediaFetch(rq, c)
 	case len(parts) == 2 && parts[1] == "upload" && m == http.MethodPost:
 		return a.mediaUpload(rq, c, parts[0])
 	case len(parts) == 2 && parts[1] == "complete" && m == http.MethodPost:
