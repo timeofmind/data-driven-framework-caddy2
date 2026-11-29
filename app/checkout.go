@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/timeofmind/data-driven-framework-go/listener"
 	"github.com/timeofmind/data-driven-framework-go/shop"
 	"github.com/timeofmind/data-driven-framework-go/ux"
 	"github.com/timeofmind/data-driven-framework-listeners/payment"
@@ -43,7 +42,7 @@ const (
 func (a *App) commerceListeners() (pay, ship []string) {
 	for _, n := range a.configurable() {
 		switch typ := a.Reg.Routing.Listeners[n].Type; {
-		case isPaymentType(typ) || typ == listener.PaymentType:
+		case isPaymentType(typ):
 			pay = append(pay, n)
 		case typ == "shipping":
 			ship = append(ship, n)
@@ -151,9 +150,6 @@ func (a *App) checkout(rq *request) error {
 		case err != nil:
 			pg.Error = err.Error()
 		default:
-			// What was saved on the payment listener's card decides which
-			// processors are open, and with what: they are opened again.
-			a.syncSettings(rq.ctx())
 			http.Redirect(rq.w, rq.r, a.url(a.checkoutPath)+"?done="+url.QueryEscape(msg)+"#"+anchor, http.StatusSeeOther)
 			return nil
 		}
@@ -183,44 +179,6 @@ func (a *App) fillCheckout(ctx context.Context, pg *checkoutPage) {
 		sv := views[n]
 		sv.Fields, sv.Advanced = withoutStoreOwned(sv.Fields), withoutStoreOwned(sv.Advanced)
 		typ := a.Reg.Routing.Listeners[n].Type
-		if typ == listener.PaymentType {
-			// The payment listener's card: every processor on offer, each
-			// with its tick box and its own settings; the ones ticked are
-			// checked with their processor.
-			for i := range sv.Providers {
-				kind := sv.Providers[i].Type
-				if c := payment.Countries(kind); len(c) > 0 {
-					sv.Providers[i].Countries = "Accounts in: " + strings.Join(c, ", ")
-					if note := payment.CountriesNote(kind); note != "" {
-						sv.Providers[i].Countries += " — " + note
-					}
-				} else if note := payment.CountriesNote(kind); note != "" {
-					sv.Providers[i].Countries = note
-				}
-				if cs := payment.Currencies(kind); len(cs) > 0 {
-					sv.Providers[i].Currencies = strings.Join(cs, ", ")
-				} else if note := payment.CurrenciesNote(kind); note != "" {
-					sv.Providers[i].Currencies = note
-				}
-			}
-			pg.Processors = append(pg.Processors, sv)
-			for _, p := range inUseOf(n, a.Reg.Settings(n), managedBy(a.Reg.Routing)) {
-				if a.payStandIn(p) {
-					continue // nothing ticked yet: the test mode's stand-in
-				}
-				if !a.outletOpen(p) {
-					why := "its settings are not all given"
-					if err := a.Reg.Unconfigured(p); err != nil {
-						why = a.redactFor(p, err.Error())
-					}
-					pg.Checks[p] = providerCheck{Text: "Not set up yet: " + why}
-					continue
-				}
-				pg.Live = pg.Live || a.payMode(p) == "live"
-				kinds = append(kinds, providerKind{listener: p, name: p, kind: a.Reg.Routing.Listeners[p].Type})
-			}
-			continue
-		}
 		if c := payment.Countries(typ); len(c) > 0 {
 			sv.Summary += " Accounts in: " + strings.Join(c, ", ") + "."
 		}
@@ -515,9 +473,9 @@ func (a *App) saveCheckout(rq *request) (anchor, msg string, err error) {
 				if len(cur) != 3 {
 					return "", "", errors.New("choose the store's currency")
 				}
-				for _, p := range a.payInUse() {
-					if a.outletOpen(p) && !a.payStandIn(p) && !payment.TakesCurrency(a.Reg.Routing.Listeners[p].Type, cur) {
-						return "", "", fmt.Errorf("%s doesn't take %s: untick it under Payment processors, or choose another currency", p, cur)
+				for _, p := range payNames {
+					if a.outletOpen(p) && !payment.TakesCurrency(a.Reg.Routing.Listeners[p].Type, cur) {
+						return "", "", fmt.Errorf("%s doesn't take %s: choose another currency", p, cur)
 					}
 				}
 				if err := a.storeSetting(ctx, rq.p.ID, n, "currency", cur, false); err != nil {
@@ -587,7 +545,7 @@ func (a *App) saveCheckout(rq *request) (anchor, msg string, err error) {
 		return "offline", "Saved the other ways to pay.", nil
 	case "methods":
 		v := map[string]string{"default": strings.TrimSpace(f.Get("default")), "button": strings.TrimSpace(f.Get("button"))}
-		names := append([]string{}, a.payInUse()...)
+		names := append([]string{}, payNames...)
 		for _, m := range payment.OfflineMethods() {
 			names = append(names, m.Name)
 		}

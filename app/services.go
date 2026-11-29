@@ -107,9 +107,6 @@ func (a *App) configurable() []string {
 		if info, ok := infos[cfg.Type]; !ok || info.Private || cfg.Type == listener.SigninType { // signin has its own page
 			continue
 		}
-		if managedBy(rt)[name] != "" {
-			continue // a processor the owner chooses on the payment listener's card
-		}
 		out = append(out, name)
 	}
 	sort.Strings(out)
@@ -220,11 +217,6 @@ func storedSettings(ctx context.Context, reg *runtime.Registry, tokenKey []byte,
 		if r.Bool("secret") {
 			secrets[ln][st] = true
 		}
-	}
-	// The processors the owner ticked are opened with their settings, read
-	// out of the payment listener's (paychoice.go).
-	if reg.Routing != nil {
-		derivePayments(reg.Routing, values, secrets)
 	}
 	return values, secrets
 }

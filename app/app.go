@@ -534,11 +534,6 @@ func openRegistry(m *model.Model, man *Manifest, cfg Config) (*runtime.Registry,
 	if err != nil {
 		return nil, err
 	}
-	// An app that takes payments: a listener for every processor on offer —
-	// the owner chooses among them on Payment Checkout (paychoice.go).
-	if err := expandPayments(rt, m); err != nil {
-		return nil, err
-	}
 	if err := shop.Route(rt, m); err != nil { // an app's ShopPayment goes to its payment processors' listeners
 		return nil, err
 	}
