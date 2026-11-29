@@ -769,7 +769,7 @@ func (a *App) wrap(rq *request, fn func(*request) error) {
 	a.ensureCSRF(rq)
 	if rq.r.Method == http.MethodPost && !a.fetchTokenOK(rq) && !a.checkCSRF(rq, rq.r.PostFormValue("_csrf")) {
 		if rq.r.PostFormValue("_json") == "1" {
-			writeJSON(rq, http.StatusForbidden, map[string]string{"error": "Your page expired. Reload it and try again."})
+			writeJSON(rq, http.StatusForbidden, runtime.ErrorJSON(runtime.FailureForStatus(http.StatusForbidden, "Your page expired. Reload it and try again.", nil)))
 			return
 		}
 		a.renderError(rq, errStatus(http.StatusForbidden, "Your form expired. Go back, reload the page and try again."))

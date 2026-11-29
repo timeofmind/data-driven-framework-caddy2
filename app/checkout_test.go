@@ -25,8 +25,9 @@ type stubEndpoint struct {
 	answer func(m *endpoint.Message) (endpoint.Reply, error)
 }
 
-func (s *stubEndpoint) Deliver(_ context.Context, m *endpoint.Message) (endpoint.Reply, error) {
-	return s.answer(m)
+func (s *stubEndpoint) Deliver(_ context.Context, m *endpoint.Message) (endpoint.Reply, *endpoint.Failure) {
+	reply, err := s.answer(m)
+	return reply, endpoint.FailureOf(err)
 }
 func (s *stubEndpoint) Close() error { return nil }
 
@@ -516,7 +517,7 @@ func TestPayHook(t *testing.T) {
 	real := endpointOf[endpoint.Endpoint](t, a, "stripe")
 	stubListener(t, a, "stripe", func(m *endpoint.Message) (endpoint.Reply, error) {
 		handed = append(handed, m)
-		return real.Deliver(ctx, m)
+		return endpoint.Try(real, ctx, m)
 	})
 	event := `{"type":"checkout.session.completed","data":{"object":{"id":"cs_named","object":"checkout.session"}}}`
 	for _, c := range []struct {
