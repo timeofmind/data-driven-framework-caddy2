@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"github.com/timeofmind/data-driven-framework-go/model"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
 	"github.com/timeofmind/data-driven-framework-go/ux"
+	"github.com/timeofmind/data-driven-framework-listeners/endpoint"
 	"github.com/timeofmind/data-driven-framework-listeners/payment"
 )
 
@@ -235,10 +237,12 @@ func (a *App) payHookURL(name string) string {
 // names, and each of those is asked about at once. An app's routing says
 // nothing of it. Nothing of a webhook is believed or acted on here.
 //
-// Nothing is signed in and no CSRF token is asked for; the answer is 200 for
-// anything addressed to a provider in use at a payment listener of the
-// routing — whatever became of it, so the processor doesn't retry — and 404
-// otherwise.
+// Nothing is signed in and no CSRF token is asked for. The answer is 404
+// for anything not addressed to a provider in use at a payment listener of
+// the routing; 429 for a caller, or an address, called more than a processor
+// calls; 400 for a call the listener dropped as not the processor's (it did
+// not sign it, or it names more payments than an event does); and 200
+// otherwise, whatever became of it, so the processor doesn't retry.
 func (a *App) payHook(w http.ResponseWriter, r *http.Request, rest string) {
 	name, provider := "", ""
 	if parts := strings.Split(strings.Trim(rest, "/"), "/"); r.Method == http.MethodPost && a.Reg.Routing != nil && len(parts) == 2 &&
@@ -253,6 +257,17 @@ func (a *App) payHook(w http.ResponseWriter, r *http.Request, rest string) {
 		http.NotFound(w, r)
 		return
 	}
+	// The address is public and anyone may post to it. A caller that posts
+	// more than a processor does is answered 429 and nothing is read; so is
+	// the address as a whole, when it is called more than every processor
+	// together would.
+	ip := a.clientIP(r)
+	if !a.limiter.allow("payhook|"+ip, payHookPerCaller, time.Minute) || !a.limiter.allow("payhook*|"+name, payHookInAll, time.Minute) {
+		a.log.Warn("a call to the payment webhook address was dropped: too many", "listener", name, "provider", provider, "from", ip)
+		w.Header().Set("Retry-After", "60")
+		http.Error(w, "too many", http.StatusTooManyRequests)
+		return
+	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if err != nil {
 		http.Error(w, "unreadable", http.StatusBadRequest)
@@ -262,14 +277,45 @@ func (a *App) payHook(w http.ResponseWriter, r *http.Request, rest string) {
 	if strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
 		form, _ = url.ParseQuery(string(body))
 	}
-	if err := a.Reg.Push(r.Context(), runtime.WebhookRoute(name), map[string]any{"provider": provider, "body": body, "form": form}); err != nil {
-		a.log.Warn("payment webhook", "listener", name, "provider", provider, "error", err)
-	} else {
+	// What a processor signs its calls with: the headers its signature is in
+	// and the address the call was sent to, as the processor was given it.
+	headers := map[string]any{}
+	for k, v := range r.Header {
+		if lk := strings.ToLower(k); len(v) > 0 && len(v[0]) <= 4096 && (lk == "stripe-signature" || lk == "x-square-hmacsha256-signature" || strings.HasPrefix(lk, "paypal-")) {
+			headers[lk] = v[0]
+		}
+	}
+	sentTo := ""
+	if u := a.payHookURL(name); u != "" {
+		sentTo = u + "/" + url.PathEscape(provider)
+	}
+	err = a.Reg.Push(r.Context(), runtime.WebhookRoute(name), map[string]any{"provider": provider, "body": body, "form": form, "headers": headers, "url": sentTo})
+	var f *endpoint.Failure
+	switch {
+	case err == nil:
 		a.log.Info("payment webhook", "listener", name, "provider", provider)
+	case errors.As(err, &f) && !f.Retry:
+		// Not the processor's — unsigned, or naming more payments than an
+		// event does: nothing was looked up for it. Said so, for whoever
+		// watches for probing, and answered so, for a processor whose
+		// signing secret was entered wrong to show the owner.
+		a.log.Warn("a call to the payment webhook address was dropped", "listener", name, "provider", provider, "from", ip, "why", f.Message)
+		http.Error(w, "not accepted", http.StatusBadRequest)
+		return
+	default:
+		a.log.Warn("payment webhook", "listener", name, "provider", provider, "error", err)
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Write([]byte("ok\n"))
 }
+
+// How many calls a minute the webhook address takes from one caller, and
+// from everyone, before it answers 429. A processor sends an event or two
+// for a payment.
+var (
+	payHookPerCaller = 120
+	payHookInAll     = 1200
+)
 
 // payHookState is what each processor in use said of its webhook to the app,
 // as last asked, by provider name: "" when it is in place, else why not.
