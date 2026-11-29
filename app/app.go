@@ -550,7 +550,7 @@ func openRegistry(m *model.Model, man *Manifest, cfg Config) (*runtime.Registry,
 	// without its keys) is not a failed start: it waits, parking what flows
 	// to it, for an admin to configure it on the Service Configuration page
 	// — or for the settings stored there already (reopenStored).
-	return runtime.OpenRoutedWith(m, rt, runtime.OpenOptions{Unconfigured: true, Logger: cfg.Logger})
+	return runtime.OpenRoutedWith(m, rt, runtime.OpenOptions{Unconfigured: true, Logger: cfg.Logger, Dir: cfg.AppDir})
 }
 
 // Close stops the delivery loops and releases the listeners and the log.

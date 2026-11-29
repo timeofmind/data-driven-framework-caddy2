@@ -48,6 +48,8 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
 - **A directory of listeners** at `GET /api/v1/_listeners`: the listener types the
   framework supports, each with its settings and which are secrets (`listener.Infos`),
   for an admin page offering the services an admin may supply a key for.
+- **The look vocabulary** at `GET /api/v1/_look`: the styles each type of view takes and
+  what an arrangement can hold, as data (`ux.Look`, what `ddframework look --json` prints).
 - **An admin backend in every app**, with the **Service Configuration** page at
   `/admin/services` (admins only; "Admin" in the default layout): the destinations the
   app's routing names — payments, mail, a bucket, a language model — each with the

@@ -391,10 +391,16 @@ github.com/timeofmind/data-driven-framework-go v0.79.1-0.20261129172819-5479c4d7
 github.com/timeofmind/data-driven-framework-go v0.79.1-0.20261129172819-5479c4d7defb/go.mod h1:TQSw19g2Z5yZ+uq1+fpUd6YniOn+4l0L+UYQGbGip84=
 github.com/timeofmind/data-driven-framework-go v0.79.1-0.20261129173346-428eae7f95be h1:0SvvtvsqdKdWSHcE2+Wh0at1yu0sef3sfL/KmW4PLEs=
 github.com/timeofmind/data-driven-framework-go v0.79.1-0.20261129173346-428eae7f95be/go.mod h1:TQSw19g2Z5yZ+uq1+fpUd6YniOn+4l0L+UYQGbGip84=
+github.com/timeofmind/data-driven-framework-go v0.79.1-0.20261129174701-9b28c393217c h1:DuT+KCq+dLXDvrNblTiKSo2sae5yFxRsdRxWbp5HwkY=
+github.com/timeofmind/data-driven-framework-go v0.79.1-0.20261129174701-9b28c393217c/go.mod h1:PubiCiwQF0YTOevpngzxylCZGto8h/Bk1iHsFb5pzUs=
+github.com/timeofmind/data-driven-framework-go v0.79.1-0.20261129175312-714364246c2a h1:7kGHCCW07Bl498EaQQgPikZLhB9RCyVPP6T9ua5ou7Q=
+github.com/timeofmind/data-driven-framework-go v0.79.1-0.20261129175312-714364246c2a/go.mod h1:PubiCiwQF0YTOevpngzxylCZGto8h/Bk1iHsFb5pzUs=
 github.com/timeofmind/data-driven-framework-listeners v0.6.3-0.20261129091931-d57544802726 h1:N3DVyjRyO0eDGwQGpNxtKk5FKHM9RZAGMwboWbQ2am4=
 github.com/timeofmind/data-driven-framework-listeners v0.6.3-0.20261129091931-d57544802726/go.mod h1:HKWCmZBcOoqkzgUh/BL/xeiLpE6lW1teiMGcVsOpcf4=
 github.com/timeofmind/data-driven-framework-listeners v0.6.4 h1:xikHcOVpe0Ss/U6sE5Uhoj6fhEd1/Kl2lYw+pNUiezk=
 github.com/timeofmind/data-driven-framework-listeners v0.6.4/go.mod h1:dtjAMRY0TbyaHCUES60ZJ0jL3jUvz5nksuOE1qyYXVE=
+github.com/timeofmind/data-driven-framework-listeners v0.6.5 h1:jNip5bQmaAIq6B1hHVt8/q5vvaW/zX3xYiBC9aMoNIg=
+github.com/timeofmind/data-driven-framework-listeners v0.6.5/go.mod h1:dtjAMRY0TbyaHCUES60ZJ0jL3jUvz5nksuOE1qyYXVE=
 github.com/ugorji/go/codec v0.0.0-20181204163529-d75b2dcb6bc8/go.mod h1:VFNgLljTbGfSG7qAOspJ7OScBnGdDN/yBr0sguwnwf0=
 github.com/urfave/cli v1.22.17 h1:SYzXoiPfQjHBbkYxbew5prZHS1TOLT3ierW8SYLqtVQ=
 github.com/urfave/cli v1.22.17/go.mod h1:b0ht0aqgH/6pBYzzxURyrM4xXNgsoT/n2ZzwQiEhNVo=

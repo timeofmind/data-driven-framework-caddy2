@@ -606,3 +606,35 @@ func failureFields(out map[string]any) any {
 	e, _ := out["error"].(map[string]any)
 	return e["fields"]
 }
+
+// The framework's look vocabulary is served as data, beside the directory
+// of listeners: the styles each type of view takes, what an arrangement holds.
+func TestLookVocabulary(t *testing.T) {
+	_, srv := newTestApp(t)
+	resp, err := http.Get(srv.URL + "/api/v1/_look")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out struct {
+		Data struct {
+			ViewTypes []struct {
+				Type   string
+				Styles []struct{ Name string }
+			} `json:"view_types"`
+			Items []struct{ Kind string }
+		}
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || resp.StatusCode != 200 {
+		t.Fatalf("%d %v", resp.StatusCode, err)
+	}
+	styles := map[string]bool{}
+	for _, v := range out.Data.ViewTypes {
+		for _, s := range v.Styles {
+			styles[v.Type+"/"+s.Name] = true
+		}
+	}
+	if !styles["stat/ring"] || !styles["list/thread"] || len(out.Data.Items) == 0 {
+		t.Fatalf("the vocabulary: %v, %d items", styles, len(out.Data.Items))
+	}
+}

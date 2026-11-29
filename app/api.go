@@ -67,6 +67,11 @@ func (a *App) apiRoute(rq *request, parts []string) error {
 		// page offering the services an admin may supply a key for. Public
 		// ones only; nothing here is a secret.
 		return writeJSON(rq, http.StatusOK, map[string]any{"data": listener.Infos(false)})
+	case len(parts) == 1 && parts[0] == "_look":
+		// The look vocabulary of this framework, as data: the styles each
+		// type of view takes, what an arrangement can hold. Nothing of the
+		// app's is in it.
+		return writeJSON(rq, http.StatusOK, map[string]any{"data": ux.Look()})
 	case len(parts) == 1 && parts[0] == "me":
 		out := map[string]any{"authenticated": rq.p != nil, "csrf_token": rq.csrf, "guests": a.guestsOffered()}
 		if rq.p != nil {
