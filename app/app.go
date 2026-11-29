@@ -277,7 +277,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	}
 	bg, cancel := context.WithCancel(context.Background())
 	if cfg.LogDir != "" {
-		lg, err := changelog.Open(cfg.LogDir, changelog.Options{ModelHash: m.Hash(), AlertBytes: 1 << 30, HardBytes: 8 << 30,
+		lg, err := changelog.Open(cfg.LogDir, changelog.Options{ModelHash: m.Hash(), NoSync: true, AlertBytes: 1 << 30, HardBytes: 8 << 30,
 			Alert: func(size int64) { cfg.Logger.Error("the change log is large: a destination is behind", "bytes", size) }})
 		if err != nil {
 			cancel()
