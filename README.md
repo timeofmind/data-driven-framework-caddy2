@@ -134,7 +134,9 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
   data (`FrameworkAdmin`), so a change holds on every node with no restart. An account
   that exists becomes an admin at once; anyone else is one after signing up through
   their sign-in link. **Admins sign in at a link of their own** (`/_dd/login?k=…`, made
-  on the Admins page, mailed where the app has a mail listener): it asks for the
+  on the Admins page; the link is a record of every app's model, `FrameworkAdminLink`,
+  which flows to the app's mail listener like any record routed to mail — by a route the
+  handler gives the class unless the routing has its own): it asks for the
   password (or lets a new admin set one), is good for 1–365 days (30 by default)
   counted from the last sign-in through it, and `/login` refuses an admin's account.
   `caddy admin-link` remains the operator's way in when nobody has a link yet. A section or page that names a `level`
@@ -215,9 +217,9 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
   waiting on its payer). The handler attaches nothing to a listener and reaches into
   none: it checks the templates at start (`Registry.CheckTemplates`), pushes what comes in
   from outside onto the routing layer (`Registry.Push`: a webhook), and puts a question
-  of its own to a service through `Registry.Ask` — its own mail (a reset or an admin's
-  sign-in link: `to`, `subject`, `body`), a DNS zone as it is, whether a processor's keys
-  work. See that repository's `docs/how-the-framework-uses-listeners.md`.
+  of its own to a service through `Registry.Ask` — a DNS zone as it is, whether a
+  processor's keys work. It sends no mail of its own: a reset code and an admin's sign-in
+  link are records, and reach mail by their routes. See that repository's `docs/how-the-framework-uses-listeners.md`.
 - **Read your writes across the nodes**: every answer sets a `dd_seen` cookie with the
   newest change this node had applied, and every request waits (briefly) for the version
   the browser carries — so a page or API read a load balancer sends to the other node is
@@ -273,16 +275,13 @@ picture the image listener drew or an admin uploaded shows (without it the brows
 refuses any picture not on the app's own origin or in `image_hosts`).
 
 The handler answers its pages' paths, `/signup`, `/login`, `/logout`, `/me`, `/forgot`
-and `/reset` (every app whose members sign in with a password, with nothing to declare:
-the forgot page mails a link through the app's mail listener — an `smtp` listener, which
-dd-app-builder sets up on its relay when it publishes the app — signed with the token key,
-good for `password_reset.expires` (an hour) and only until the password changes, so it
-works once; without a configured mail listener, as in a preview, the forgot page says the
-app can't send mail yet; the answer never says whether the account exists. An app may
-instead keep its own class of reset codes, `password_reset: {class: …}`: it belongs to
-the auth class and has `code`, `expires_at` and `used_at`, and flows wherever the routing
-sends it — a mail listener with a template holding
-`{{.base_url}}/reset?code={{.record.code}}`), a
+and `/reset` (password reset is the app's own: a class of reset codes named by
+`password_reset: {class: …}`, which belongs to the auth class and has `code`, `expires_at`
+and `used_at`. The forgot page saves a record of it — good for `password_reset.expires`,
+an hour — and what becomes of that is the app's routing: a mail listener with a template
+holding `{{.base_url}}/reset?code={{.record.code}}`, or any other way the app sends it and
+words it. **The handler sends no mail itself**; an app with no such class offers no reset.
+The answer never says whether the account exists), a
 calendar's `/feed`, `/admin/services`, `/admin/checkout`, `/admin/media`, `/static/…`, `/_dd/…` (scripts, `/_dd/pay/…`,
 `/_dd/admin` for an admin link, `/_dd/media/…` for the Media page and members' pictures) and `/api/v1/…`;
 everything else falls through to the next handler. A page file may not claim
@@ -299,7 +298,7 @@ theme: theme                       # default "theme"
 mobile: mobile                     # default "mobile": templates for a phone (see Themes)
 timezone: America/Vancouver        # "today", and the default for imports
 signup: {enabled: true, intro: "Shown above the sign-up form"}
-password_reset: {expires: 1h}      # optional: how long the mailed reset link works (class: an app's own reset codes)
+password_reset: {class: PasswordReset, expires: 1h}   # the app's class of reset codes, and how long one works; left out: no reset
 image_hosts: [https://my-media.s3.us-east-1.amazonaws.com]   # origins pages may load pictures from besides the app's own (the CSP)
 nav: [calendar, walks, routes]     # page names in the main menu
 ```

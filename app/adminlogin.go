@@ -6,10 +6,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/timeofmind/data-driven-framework-go/expr"
+	"github.com/timeofmind/data-driven-framework-go/listener"
+	"github.com/timeofmind/data-driven-framework-go/routing"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
 	"github.com/timeofmind/data-driven-framework-go/ux"
 )
@@ -98,12 +102,18 @@ func (a *App) newLoginLink(rq *request, login string, days int, actor string) (s
 		}
 	}
 	key := randomToken()
+	link := a.publicBase(rq) + loginLinkPath + "?k=" + url.QueryEscape(key)
 	rec := h.New(map[string]any{"login": login, "token_hash": tokenHash(key), "days": int64(days),
 		"renewed_at": time.Now().UTC().Format(timeLayout), "made_by": actor})
+	if strings.Contains(login, "@") {
+		// Held for the route that sends it to its admin, until they have
+		// signed in through it (renewLoginLink).
+		rec.Values["link"] = link
+	}
 	if err := h.Save(ctx, rec); err != nil {
 		return "", err
 	}
-	return a.publicBase(rq) + loginLinkPath + "?k=" + url.QueryEscape(key), nil
+	return link, nil
 }
 
 // dropLoginLink ends a login's link (an admin removed).
@@ -116,6 +126,7 @@ func (a *App) dropLoginLink(ctx context.Context, login string) {
 // renewLoginLink counts a link's days again from now: its admin signed in.
 func (a *App) renewLoginLink(ctx context.Context, r *runtime.Record) {
 	r.Values["renewed_at"] = time.Now().UTC().Format(timeLayout)
+	r.Values["link"] = nil // it has reached its admin: only its hash is kept from here on
 	if err := a.loginLinks().Save(ctx, r); err != nil {
 		a.log.Error("a login link could not be renewed", "login", r.String("login"), "error", err)
 	}
@@ -148,27 +159,85 @@ func (a *App) adminHome(p *runtime.Principal) string {
 	return a.url("/")
 }
 
-// mailLoginLink mails a link to its admin through the app's mail listener,
-// and reports whether it went. Without one (or with a login that is not an
-// address) the link is only shown to the admin who made it.
-func (a *App) mailLoginLink(ctx context.Context, login, link string, days int) bool {
-	if !strings.Contains(login, "@") {
-		return false
+// adminLinkRoute gives the admins' sign-in links (FrameworkAdminLink, a
+// class of every app's model) a route to the app's mail listener — the
+// first, by name, of the routing's listeners of type smtp or mail — unless
+// the routing has one for the class: a link made with its address (a login
+// that is one) is mailed to its admin as any record is that flows to mail.
+// The server sends nothing itself; an application that wants the link sent
+// another way, or worded otherwise, routes the class itself.
+func adminLinkRoute(rt *routing.Routing, app string) error {
+	if rt == nil {
+		return nil
 	}
-	if name := a.mailer(); name != "" {
-		body := fmt.Sprintf(`You are an admin of %s. This is your personal sign-in page for its admin area:
+	if _, own := rt.Routes[adminLinkClass]; own {
+		return nil
+	}
+	mail := mailListener(rt)
+	if mail == "" {
+		return nil
+	}
+	app = strings.NewReplacer("{{", "", "}}", "").Replace(strings.Join(strings.Fields(app), " "))
+	d := routing.Destination{Listener: mail, When: "link != null", On: map[listener.Kind]bool{listener.Create: true},
+		Give: map[string]any{
+			"to":      "{{.record.login}}",
+			"subject": "Your admin sign-in link for " + app,
+			"body": "You are an admin of " + app + `. This is your personal sign-in page for its admin area:
 
-%s
+{{.record.link}}
 
 It asks for your password; the first time, it lets you set one. Admins cannot sign in at the public sign-in page, only here.
 
-The link stays good for %d days after each time you sign in through it. If you do not sign in for %d days it expires, and another admin can make you a new one. Keep it to yourself.
-`, a.man.Name, link, days, days)
-		if err := a.sendMail(ctx, name, login, "Your admin sign-in link for "+strings.Join(strings.Fields(a.man.Name), " "), body); err != nil {
-			a.log.Warn("an admin's login link could not be mailed; it was shown to the admin who made it", "login", login, "listener", name, "error", err)
-			return false
+The link stays good for {{.record.days}} days after each time you sign in through it. If you do not sign in for {{.record.days}} days it expires, and another admin can make you a new one. Keep it to yourself.
+`}}
+	var err error
+	if d.Expr, err = expr.Parse(d.When); err != nil {
+		return err
+	}
+	r := routing.Route{}
+	if def, ok := rt.Routes["default"]; ok {
+		r.Source = def.Source
+		r.FlowsTo = append(r.FlowsTo, def.FlowsTo...)
+	}
+	r.FlowsTo = append(r.FlowsTo, d)
+	if rt.Routes == nil {
+		rt.Routes = map[string]routing.Route{}
+	}
+	rt.Routes[adminLinkClass] = r
+	return nil
+}
+
+// adminLinkClass is the class of the admins' sign-in links.
+const adminLinkClass = "FrameworkAdminLink"
+
+// mailListener names the routing's mail listener: the first, by name, of
+// its listeners of type smtp or mail, "" when it has none.
+func mailListener(rt *routing.Routing) string {
+	var names []string
+	for name, cfg := range rt.Listeners {
+		if cfg.Type == "smtp" || cfg.Type == "mail" {
+			names = append(names, name)
 		}
-		return true
+	}
+	sort.Strings(names)
+	if len(names) == 0 {
+		return ""
+	}
+	return names[0]
+}
+
+// linkMailed reports whether a link just made is on its way to its admin:
+// its record holds the address, and the class flows to a listener that is
+// open. Otherwise the link is only shown to the admin who made it.
+func (a *App) linkMailed(r *runtime.Record) bool {
+	if r == nil || r.String("link") == "" || a.Reg.Routing == nil {
+		return false
+	}
+	rt, _ := a.Reg.Routing.RouteFor(adminLinkClass)
+	for _, d := range rt.FlowsTo {
+		if d.Listener != rt.Source && a.outletOpen(d.Listener) {
+			return true
+		}
 	}
 	return false
 }

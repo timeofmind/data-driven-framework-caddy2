@@ -252,7 +252,7 @@ func (a *App) adminsAdmin(rq *request) error {
 			pg.Message, pg.Link, pg.LinkFor = msg, link, linkFor
 			if r := a.linkFor(ctx, linkFor); r != nil {
 				pg.LinkDays = int(r.Int("days"))
-				pg.LinkMailed = a.mailLoginLink(ctx, linkFor, link, pg.LinkDays)
+				pg.LinkMailed = a.linkMailed(r)
 			}
 		default:
 			http.Redirect(rq.w, rq.r, a.url(a.adminsPath)+"?done="+url.QueryEscape(msg), http.StatusSeeOther)

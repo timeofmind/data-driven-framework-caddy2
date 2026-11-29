@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"html"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -138,89 +140,101 @@ func copyDir(from, to string) error {
 	})
 }
 
-// The built-in reset: an app with a password sign-in and no reset class of its
-// own mails a signed link through its mail listener; the link works once (it
-// is bound to the password it replaces). Without a mail listener /forgot says
-// the app cannot send mail yet.
-func TestBuiltInPasswordReset(t *testing.T) {
+// The server sends no mail of its own. An app with no reset class offers no
+// reset: nothing on the sign-in page, and no /forgot.
+func TestNoResetWithoutItsClass(t *testing.T) {
 	if os.Getenv("DDF_TEST_MYSQL_DSN") != "" {
 		t.Skip("the routed fixture is SQLite")
 	}
-	setup := func(withMail bool) string {
-		dir := t.TempDir()
-		if err := copyDir(fixtureApp, dir); err != nil {
-			t.Fatal(err)
-		}
-		b, _ := os.ReadFile(filepath.Join(dir, "app.yaml"))
-		os.WriteFile(filepath.Join(dir, "app.yaml"), []byte(strings.Replace(string(b), "password_reset: {class: PasswordReset, expires: 1h}\n", "", 1)), 0o644)
-		mailL := ""
-		if withMail {
-			mailL = "\n  mail: {type: smtp, host: 127.0.0.1, port: 1, starttls: off, from: club@example.org}"
-		}
-		os.MkdirAll(filepath.Join(dir, "routing"), 0o755)
-		os.WriteFile(filepath.Join(dir, "routing", "walkclub.yaml"), []byte(`
+	dir := t.TempDir()
+	if err := copyDir(fixtureApp, dir); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(filepath.Join(dir, "app.yaml"))
+	os.WriteFile(filepath.Join(dir, "app.yaml"), []byte(strings.Replace(string(b), "password_reset: {class: PasswordReset, expires: 1h}\n", "", 1)), 0o644)
+	os.MkdirAll(filepath.Join(dir, "routing"), 0o755)
+	os.WriteFile(filepath.Join(dir, "routing", "walkclub.yaml"), []byte(`
 listeners:
-  db:   {type: sqlite, dsn: `+filepath.Join(dir, "club.db")+`}`+mailL+`
+  db:   {type: sqlite, dsn: `+filepath.Join(dir, "club.db")+`}
+  mail: {type: smtp, host: 127.0.0.1, port: 1, starttls: off, from: club@example.org}
 routes:
   default: {source: db, flows_to: [db]}
 `), 0o644)
-		return dir
+	_, srv := newTestAppAt(t, dir)
+	br := newBrowser(t, srv)
+	if code, body, _ := br.get("/login"); code != 200 || strings.Contains(body, "/forgot") {
+		t.Errorf("the sign-in page offers a reset the app does not have: %d", code)
 	}
+	for _, path := range []string{"/forgot", "/reset?code=0123456789abcdef0123"} {
+		if code, _, _ := br.get(path); code != http.StatusNotFound {
+			t.Errorf("%s without a reset class: %d", path, code)
+		}
+	}
+}
 
-	// No mail listener: the link is offered, and /forgot explains.
-	_, srv := newTestAppAt(t, setup(false))
-	b := newBrowser(t, srv)
-	if code, body, _ := b.get("/login"); code != 200 || !strings.Contains(body, "/forgot") {
-		t.Errorf("the sign-in page offers the link without mail: %d", code)
+// An admin's sign-in link is a record of every app's model, and reaches its
+// admin as any record reaches mail: by the class's route to the app's mail
+// listener, which the server gives it when the routing has none. The
+// address is held on the record for that, and forgotten once its admin has
+// signed in through it.
+func TestAdminLinkMailed(t *testing.T) {
+	if os.Getenv("DDF_TEST_MYSQL_DSN") != "" {
+		t.Skip("the routed fixture is SQLite")
 	}
-	if code, body, _ := b.get("/forgot"); code != 200 || !strings.Contains(body, "can't send email until its mail is set up") {
-		t.Errorf("/forgot without mail: %d", code)
+	dir := servicesFixture(t, true)
+	files, _ := filepath.Glob(filepath.Join(dir, "routing", "*.yaml"))
+	added := false
+	for _, f := range files {
+		b, _ := os.ReadFile(f)
+		if i := strings.Index(string(b), "  copies: {type: s3"); i >= 0 {
+			os.WriteFile(f, []byte(string(b[:i])+"  mail:   {type: smtp, host: 127.0.0.1, port: 1, starttls: off, from: club@example.org}\n"+string(b[i:])), 0o644)
+			added = true
+		}
 	}
-
-	a, srv := newTestAppAt(t, setup(true))
-	if a.mailer() == "" {
-		t.Fatal("no mail listener")
+	if !added {
+		t.Fatal("the fixture's routing has no place for a mail listener")
 	}
-	ml := endpointOf[*mail.Mailer](t, a, a.mailer())
+	a, srv := newServicesApp(t, dir, []byte("0123456789abcdef0123456789abcdef"))
+	ctx := context.Background()
 	type sent struct{ to, subject, body string }
 	mails := make(chan sent, 4)
-	ml.Send = func(ctx context.Context, to, subject, body string) error {
+	endpointOf[*mail.Mailer](t, a, "mail").Send = func(ctx context.Context, to, subject, body string) error {
 		mails <- sent{to, subject, body}
 		return nil
 	}
-	ann := newBrowser(t, srv)
-	ann.signup("ann@example.com", "Ann")
-	ann.post("/logout", url.Values{"_csrf": {ann.csrf("/c/routes/new")}})
-	if code, body, _ := ann.post("/forgot", url.Values{"login": {"ann@example.com"}}); code != 200 || !strings.Contains(body, "is on its way") {
-		t.Fatalf("forgot: %d %s", code, extractAlert(body))
+	owner := newBrowser(t, srv)
+	owner.signup("admin@example.com", "Admin")
+	bea := newBrowser(t, srv)
+	bea.signup("bea@example.com", "Bea")
+	code, body, _ := owner.post("/admin/admins", url.Values{"action": {"add"}, "login": {"bea@example.com"}, "level": {"2"}})
+	shown := inviteRE.FindStringSubmatch(body)
+	if code != http.StatusOK || shown == nil {
+		t.Fatalf("bea made an admin: %d\n%s", code, extractAlert(body))
 	}
+	link := html.UnescapeString(shown[1])
 	var m sent
 	select {
 	case m = <-mails:
-	case <-time.After(3 * time.Second):
-		t.Fatal("no mail")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the link was not mailed")
 	}
-	codes := regexp.MustCompile(`/reset\?code=(\S+)`).FindStringSubmatch(m.body)
-	if m.to != "ann@example.com" || !strings.Contains(m.subject, "Reset your Walk Club password") || codes == nil {
-		t.Fatalf("the mail: %+v", m)
+	if m.to != "bea@example.com" || !strings.Contains(m.subject, "Your admin sign-in link for") || !strings.Contains(m.body, strings.TrimPrefix(link, srv.URL)) || !strings.Contains(m.body, "days after each time you sign in") {
+		t.Fatalf("the mail: %+v\nthe link shown: %s", m, link)
 	}
-	code, _ := url.QueryUnescape(codes[1])
-	if c, body, _ := ann.get("/reset?code=" + url.QueryEscape(code)); c != 200 || !strings.Contains(body, "ann@example.com") {
-		t.Fatalf("the reset page: %d", c)
+	if r := a.linkFor(ctx, "bea@example.com"); r == nil || r.String("link") == "" {
+		t.Fatal("the address is held until its admin has it")
 	}
-	tok := ann.csrf("/reset?code=" + url.QueryEscape(code))
-	if c, _, loc := ann.post("/reset", url.Values{"_csrf": {tok}, "code": {code}, "password": {"a new password"}, "password_confirm": {"a new password"}}); c != 303 || loc == "" {
-		t.Fatalf("reset: %d %s", c, loc)
+	// Signed in through it: only the hash is kept.
+	fresh := newBrowser(t, srv)
+	if code, _, loc := fresh.post(strings.TrimPrefix(link, srv.URL), url.Values{"password": {"long enough pw"}}); code != http.StatusSeeOther {
+		t.Fatalf("bea signing in at her link: %d %s", code, loc)
 	}
-	if c, body, _ := ann.get("/reset?code=" + url.QueryEscape(code)); c != 200 || !strings.Contains(body, "not valid any more") {
-		t.Errorf("the link used: %d", c)
+	if r := a.linkFor(ctx, "bea@example.com"); r == nil || r.String("link") != "" {
+		t.Errorf("the address is still held after the sign-in: %v", r.Values)
 	}
-	ben := newBrowser(t, srv)
-	if c, _, loc := ben.post("/login", url.Values{"login": {"ann@example.com"}, "password": {"a new password"}}); c != 303 || loc == "" {
-		t.Errorf("the new password: %d %s", c, loc)
-	}
-	// A forged or altered link names nobody.
-	if c, body, _ := ben.get("/reset?code=" + url.QueryEscape(code+"x")); c != 200 || !strings.Contains(body, "not valid any more") {
-		t.Errorf("an altered link: %d", c)
+	select {
+	case m = <-mails:
+		t.Errorf("mailed again: %+v", m)
+	case <-time.After(300 * time.Millisecond):
 	}
 }

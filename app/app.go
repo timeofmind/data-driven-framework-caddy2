@@ -348,6 +348,10 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		// What the routing has the framework ask the services (a route's
 		// every, the routing's asks): on the leader alone.
 		reg.StartAsks(bg)
+		// A listener whose routing says start: records is sent what was
+		// made before it was there (a search index added to an app with
+		// data): once, by the leader, noted in the database.
+		reg.StartFeeds(bg)
 	}
 	if p, _ := pages.Match(servicesPath); p != nil {
 		cancel()
@@ -522,14 +526,6 @@ func (a *App) reopen(ctx context.Context, name string, settings map[string]strin
 	if err := a.Reg.CheckTemplates(ctx); err != nil {
 		a.log.Warn("a destination's template does not load; what needs it is parked", "listener", name, "error", err)
 	}
-	// TODO(listeners): a search index set up after the app has data was
-	// filled with the records already there by the listener itself
-	// (elasticsearch.Begin, at every start, until done). That is now
-	// Registry.Feed, called by whoever knows the destination is new — and
-	// nothing here does: feeding at every start or save would hand every
-	// record of every routed class over again (and for a mail listener,
-	// send it). Needed: a Registry.FeedOnce(ctx, name) that remembers what a
-	// destination was fed, or an admin action that calls Feed.
 	return nil
 }
 
@@ -545,6 +541,9 @@ func openRegistry(m *model.Model, man *Manifest, cfg Config) (*runtime.Registry,
 		return nil, err
 	}
 	if err := shop.Route(rt, m); err != nil { // an app's ShopPayment goes to its payment listener
+		return nil, err
+	}
+	if err := adminLinkRoute(rt, man.Name); err != nil { // an admin's sign-in link goes to its mail listener
 		return nil, err
 	}
 	// A destination the routing names without all its settings (a bucket
