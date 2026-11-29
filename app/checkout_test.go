@@ -45,8 +45,7 @@ func stubListener(t *testing.T, a *App, name string, answer func(m *endpoint.Mes
 
 // checkoutFixture is the services fixture with a Payment class routed to the
 // payment listener (pay: test mode, no processor turned on yet) and a page
-// whose form makes one. A processor's webhook is taken by the listener, and
-// the payments it names are marked.
+// whose form makes one.
 func checkoutFixture(t *testing.T) string {
 	t.Helper()
 	dir := servicesFixture(t, true)
@@ -74,18 +73,10 @@ classes:
       - {name: refunded_at, type: datetime, read_only: true}
       - {name: test, type: boolean, default: false, read_only: true}
       - {name: error, type: text, read_only: true}
-      - {name: hooked, type: boolean, read_only: true}
 `), 0o644)
 	os.WriteFile(filepath.Join(dir, "routing", "pay.yaml"), []byte(`
 routes:
-`+payRoute("Payment", "pay")+`
-emits:
-  pay-hook:
-    - {to: pay, give: {action: "'hook'", provider: provider, body: body, form: form}}
-  pay:
-    - {to: record, class: Payment, key: provider_order_id, each: references, then: update, give: {hooked: "true"}}
-    - record
-`), 0o644)
+`+payRoute("Payment", "pay")), 0o644)
 	os.WriteFile(filepath.Join(dir, "pages", "zz-pay.yaml"), []byte(`
 path: /pay
 title: Pay
@@ -481,18 +472,24 @@ interface_views:
 	}
 }
 
-// A processor's webhook: no session and no CSRF token. It is pushed onto the
-// routing layer as it came, under <listener>-hook, with the provider it is
-// addressed to, and the routing says who takes it: here the payment
-// listener, which says which payments it names, and those payments, which
-// are marked. The answer is 200 whatever became of it; one addressed to no
-// payment listener, or to a provider not in use, is not found, and a GET is
-// not taken.
+// A processor's webhook: no session and no CSRF token, and nothing about it
+// in the app's routing. It is pushed onto the routing layer as it came, with
+// the provider it is addressed to; the framework registered who takes it
+// from what the payment listener's type says: the listener, which says which
+// payments it names, and each of those is asked about at once (the route's
+// own asking entry). The answer is 200 whatever became of it; one addressed
+// to no payment listener, or to a provider not in use, is not found, and a
+// GET is not taken.
 func TestPayHook(t *testing.T) {
 	if os.Getenv("DDF_TEST_MYSQL_DSN") != "" {
 		t.Skip("the routed fixture is SQLite")
 	}
-	a, srv := newServicesApp(t, checkoutFixture(t), []byte("a-token-key-shared-by-the-nodes"))
+	dir := checkoutFixture(t)
+	// The route asks the listener about a payment that waits on its payer.
+	f, _ := os.OpenFile(filepath.Join(dir, "routing", "pay.yaml"), os.O_APPEND|os.O_WRONLY, 0o644)
+	f.WriteString(`      - {listener: pay, when: "status == 'approval_pending'", every: 1h, give: {action: check, provider: "{{.record.provider}}", provider_order_id: "{{.record.provider_order_id}}"}}` + "\n")
+	f.Close()
+	a, srv := newServicesApp(t, dir, []byte("a-token-key-shared-by-the-nodes"))
 	ctx := context.Background()
 	admin := newBrowser(t, srv)
 	admin.signup("admin@example.com", "Admin")
@@ -543,12 +540,16 @@ func TestPayHook(t *testing.T) {
 			t.Errorf("%s %s: %d, want %d", c.method, c.path, resp.StatusCode, c.want)
 		}
 	}
-	if len(handed) != 1 || handed[0].Kind != endpoint.Ask || handed[0].Text("action") != "hook" || handed[0].Text("provider") != "stripe" || handed[0].Text("body") != event {
-		t.Fatalf("the payment listener is handed the webhook, as it came and with the provider it is for: %d", len(handed))
+	var said []string
+	for _, m := range handed {
+		said = append(said, m.Text("action")+" "+m.Text("provider")+" "+m.Text("provider_order_id"))
+	}
+	if len(handed) != 3 || handed[0].Kind != endpoint.Ask || handed[0].Text("body") != event || said[0] != "hook stripe " || said[1] != "check stripe cs_named" || said[2] != "capture stripe cs_named" {
+		t.Fatalf("the listener is handed the webhook as it came, then asked about the payment it names and no other, and what it says is acted on: %q", said)
 	}
 	got, _ := pays.Load(ctx, named.ID())
 	left, _ := pays.Load(ctx, other.ID())
-	if !got.Bool("hooked") || left.Bool("hooked") {
-		t.Errorf("the payment the webhook names is marked, and no other: %v / %v", got.Values, left.Values)
+	if got.String("status") != "captured" || left.String("status") != "approval_pending" {
+		t.Errorf("the payment the webhook names is settled without its payer, and no other: %v / %v", got.String("status"), left.String("status"))
 	}
 }

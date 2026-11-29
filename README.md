@@ -112,9 +112,10 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
   write a payment's status themselves) — a save the route sends on to be captured — and
   `/cancel`; where the payer then goes is a path of the app only. A processor's webhook,
   `POST /_dd/pay/hook/<listener>/<provider>`, is pushed onto the routing layer as it came,
-  with the provider it is for (`Registry.Push`, under `<listener>-hook`): the routing's
-  `emits` says who takes it — the payment listener, which says which payments it names,
-  and those payments.
+  with the provider it is for (`Registry.Push`). The app's routing says nothing about
+  webhooks: the framework registers for them from what the payment listener's type says,
+  so the listener reads the call and each payment it names is asked about at once. A
+  processor is told the address when its card is ticked and saved.
 - **The admin area** is the same in every app and styled by its theme: Service
   Configuration, **Media** (`/admin/media`) and **Admins** (`/admin/admins`) are the
   server's three sections (with **Sign-in**, **Bot Protection** and **DNS** when the app has them), and the app names its own in `admin.yaml` beside `app.yaml`

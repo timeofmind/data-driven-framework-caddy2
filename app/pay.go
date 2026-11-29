@@ -228,11 +228,12 @@ func (a *App) payHookURL(name string) string {
 }
 
 // payHook takes a processor's webhook, at /_dd/pay/hook/<listener>/<provider>,
-// and pushes it onto the routing layer under the name <listener>-hook, as it
-// came: the provider it is addressed to, its raw body and its form values.
-// Who takes it is the routing's (emits) — by convention the payment
-// listener, which says which payments the webhook names, and the payments so
-// named. Nothing of it is believed or acted on here.
+// and pushes it onto the routing layer (runtime.WebhookRoute), as it came:
+// the provider it is addressed to, its raw body and its form values. The
+// framework registered who takes it, from what the payment listener's type
+// says of its webhooks: the listener, which says which payments the webhook
+// names, and each of those is asked about at once. An app's routing says
+// nothing of it. Nothing of a webhook is believed or acted on here.
 //
 // Nothing is signed in and no CSRF token is asked for; the answer is 200 for
 // anything addressed to a provider in use at a payment listener of the
@@ -261,10 +262,7 @@ func (a *App) payHook(w http.ResponseWriter, r *http.Request, rest string) {
 	if strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
 		form, _ = url.ParseQuery(string(body))
 	}
-	pushed := name + "-hook"
-	if _, registered := a.Reg.Routing.Emits[pushed]; !registered {
-		a.log.Warn("payment webhook: the routing names no one to take it (emits: "+pushed+"); dropped", "listener", name)
-	} else if err := a.Reg.Push(r.Context(), pushed, map[string]any{"provider": provider, "body": body, "form": form}); err != nil {
+	if err := a.Reg.Push(r.Context(), runtime.WebhookRoute(name), map[string]any{"provider": provider, "body": body, "form": form}); err != nil {
 		a.log.Warn("payment webhook", "listener", name, "provider", provider, "error", err)
 	} else {
 		a.log.Info("payment webhook", "listener", name, "provider", provider)
@@ -353,9 +351,6 @@ func (a *App) ensurePayHooks(ctx context.Context) bool {
 				continue
 			case hookURL == "":
 				said[pv.Name] = "the app has no https address for the processor to call"
-				continue
-			case len(a.Reg.Routing.Emits[name+"-hook"]) == 0:
-				said[pv.Name] = "the app's routing names no one to take it (emits: " + name + "-hook)"
 				continue
 			case !a.Reg.Leading():
 				done = false
