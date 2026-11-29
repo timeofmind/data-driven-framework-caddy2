@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/timeofmind/data-driven-framework-go/listener"
-	"github.com/timeofmind/data-driven-framework-go/listener/signin"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
 	"github.com/timeofmind/data-driven-framework-go/ux"
 )
@@ -31,8 +30,8 @@ import (
 const servicesPath = "/admin/services"
 
 // serviceView is one listener on the page: its own settings, and — for a
-// listener type working through providers (a payment listener's
-// processors) — a card per provider.
+// listener type working through providers (a language model's APIs, a
+// shipping listener's carriers) — a card per provider.
 type serviceView struct {
 	Name, Type, Summary string
 	Problem             string // why it is not open; "" when it is
@@ -105,7 +104,7 @@ func (a *App) configurable() []string {
 		if sources[name] {
 			continue
 		}
-		if info, ok := infos[cfg.Type]; !ok || info.Private || cfg.Type == signin.Type { // signin has its own page
+		if info, ok := infos[cfg.Type]; !ok || info.Private || cfg.Type == listener.SigninType { // signin has its own page
 			continue
 		}
 		out = append(out, name)
@@ -223,8 +222,8 @@ func storedSettings(ctx context.Context, reg *runtime.Registry, tokenKey []byte,
 }
 
 // reopenStored opens again, at the start, every destination that has
-// settings stored for it — before the app's hooks are attached, so a
-// listener that only opens with its stored key is the one they go on.
+// settings stored for it — before the templates are checked and anything
+// is asked, so a listener that only opens with its stored key is open by then.
 func reopenStored(ctx context.Context, reg *runtime.Registry, tokenKey []byte, log *slog.Logger) {
 	values, _ := storedSettings(ctx, reg, tokenKey, log)
 	for name, s := range values {
@@ -273,7 +272,7 @@ func (a *App) syncSettings(ctx context.Context) {
 		if sameSettings(a.Reg.Settings(name), withStored(cfg.Settings, values[name])) {
 			continue
 		}
-		if err := a.Reg.Reopen(ctx, name, values[name], a.readyListener); err != nil {
+		if err := a.reopen(ctx, name, values[name]); err != nil {
 			a.log.Warn("a service's settings changed on another node; it does not open with them", "listener", name, "error", err)
 			continue
 		}
@@ -543,7 +542,7 @@ func (a *App) saveService(rq *request, name string) error { return a.saveService
 
 // saveServiceExcept saves a service's card, leaving the settings in except
 // as they are (another part of the page holds them: Payment Checkout's
-// store keeps the payment listener's currency).
+// store keeps a payment listener's currency).
 func (a *App) saveServiceExcept(rq *request, name string, except map[string]bool) error {
 	infos := infosByType()
 	cfg, ok := a.Reg.Routing.Listeners[name]
@@ -635,7 +634,7 @@ func (a *App) saveServiceExcept(rq *request, name string, except map[string]bool
 	// The stored settings are the truth: the destination opens with them,
 	// or is left waiting with the reason, which the page shows.
 	values, _ := storedSettings(ctx, a.Reg, a.cfg.TokenKey, a.log)
-	if err := a.Reg.Reopen(ctx, name, withChanges(values[name], changed), a.readyListener); err != nil {
+	if err := a.reopen(ctx, name, withChanges(values[name], changed)); err != nil {
 		a.log.Warn("a service does not open with its settings", "listener", name, "by", rq.p.ID, "error", err)
 		return nil
 	}

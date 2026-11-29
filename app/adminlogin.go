@@ -10,8 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/timeofmind/data-driven-framework-go/listener"
-	"github.com/timeofmind/data-driven-framework-go/listener/mail"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
 	"github.com/timeofmind/data-driven-framework-go/ux"
 )
@@ -157,11 +155,7 @@ func (a *App) mailLoginLink(ctx context.Context, login, link string, days int) b
 	if !strings.Contains(login, "@") {
 		return false
 	}
-	for name, l := range a.Reg.Listeners {
-		ml, ok := listener.Unwrap(l).(*mail.Listener)
-		if !ok || a.Reg.Unconfigured(name) != nil {
-			continue
-		}
+	if name := a.mailer(); name != "" {
 		body := fmt.Sprintf(`You are an admin of %s. This is your personal sign-in page for its admin area:
 
 %s
@@ -170,7 +164,7 @@ It asks for your password; the first time, it lets you set one. Admins cannot si
 
 The link stays good for %d days after each time you sign in through it. If you do not sign in for %d days it expires, and another admin can make you a new one. Keep it to yourself.
 `, a.man.Name, link, days, days)
-		if err := ml.SendMessage(ctx, login, "Your admin sign-in link for "+strings.Join(strings.Fields(a.man.Name), " "), body); err != nil {
+		if err := a.sendMail(ctx, name, login, "Your admin sign-in link for "+strings.Join(strings.Fields(a.man.Name), " "), body); err != nil {
 			a.log.Warn("an admin's login link could not be mailed; it was shown to the admin who made it", "login", login, "listener", name, "error", err)
 			return false
 		}

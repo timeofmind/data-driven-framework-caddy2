@@ -2,10 +2,6 @@ package app
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/rsa"
-	"crypto/x509"
-	"encoding/pem"
 	"fmt"
 	"io"
 	"log/slog"
@@ -40,12 +36,60 @@ listeners:
   db:     {type: sqlite, dsn: %q}
   copies: {type: s3, bucket: club-copies, give_up_after: 1h}
   coach:  {type: llm, providers: claude, claude_model: claude-haiku-5-5, max_tokens: 50, templates: llm}
-  pay:    {type: payment, brand_name: "Walk Club", currency: CAD}
+  stripe: {type: stripe, mode: test, brand_name: "Walk Club", currency: CAD, templates: pay}
 routes:
   default: {source: db, flows_to: [db]}
   Route: {source: db, flows_to: [db, copies]}
 `, filepath.Join(dir, "club.db"))), 0o644)
+	// What a payment's route hands its processor: one template per step.
+	os.MkdirAll(filepath.Join(dir, "pay"), 0o755)
+	for name, src := range payTemplates {
+		os.WriteFile(filepath.Join(dir, "pay", name+".yaml"), []byte(src), 0o644)
+	}
 	return dir
+}
+
+// payTemplates make a payment record's message to its processor, by what
+// the route asks of it (the framework has no payment code: a payment is a
+// record routed to a processor's listener, as shop_payment_test.go there).
+var payTemplates = map[string]string{
+	"start": `
+action: start
+amount_cents: "{{.record.amount_cents}}"
+currency: "{{.record.currency}}"
+description: "{{.record.description}}"
+reference: "{{.class}}-{{.record.id}}"
+return_url: "{{.base_url}}/_dd/pay/payments/{{.record.id}}/return"
+cancel_url: "{{.base_url}}/_dd/pay/payments/{{.record.id}}/cancel"
+`,
+	"capture": `
+action: capture
+provider_order_id: "{{.record.provider_order_id}}"
+approval_token: "{{.record.approval_token}}"
+amount_cents: "{{.record.amount_cents}}"
+currency: "{{.record.currency}}"
+reference: "{{.class}}-{{.record.id}}"
+`,
+	"refund": `
+action: refund
+capture_id: "{{.record.capture_id}}"
+amount_cents: "{{if .record.refund_cents}}{{.record.refund_cents}}{{else}}{{.record.amount_cents}}{{end}}"
+currency: "{{.record.currency}}"
+reference: "{{.class}}-{{.record.id}}"
+`,
+}
+
+// payRoute is a payment class's route to a processor's listener: started
+// while new, captured once approved, refunded when a refund is asked for.
+func payRoute(class string, listeners ...string) string {
+	out := "  " + class + ":\n    source: db\n    flows_to:\n      - db\n"
+	for _, l := range listeners {
+		out += fmt.Sprintf(`      - {listener: %[1]s, on: [create, update], when: "provider == '%[1]s' and status == 'new'", template: start}
+      - {listener: %[1]s, on: [update], when: "provider == '%[1]s' and status == 'approved'", template: capture}
+      - {listener: %[1]s, on: [update], when: "provider == '%[1]s' and status == 'refund'", template: refund}
+`, l)
+	}
+	return out
 }
 
 func newServicesApp(t *testing.T, dir string, key []byte, admins ...string) (*App, *httptest.Server) {
@@ -282,123 +326,96 @@ func TestAdminLink(t *testing.T) {
 }
 
 // A listener working through providers the routing file leaves open (a
-// payment listener's processors) is a card per kind: the admin ticks the
-// ones in use, orders them, and gives each its own keys; the providers
-// setting is derived from the cards. In test mode the listener runs with
-// none; live, a ticked provider without its keys leaves it waiting.
+// language model's) is a card per kind: the admin ticks the ones in use,
+// orders them, and gives each its own keys; the providers setting is derived
+// from the cards. A ticked provider without its keys leaves it waiting.
 func TestServiceConfigurationProviders(t *testing.T) {
 	if os.Getenv("DDF_TEST_MYSQL_DSN") != "" {
 		t.Skip("the routed fixture is SQLite")
 	}
 	dir := servicesFixture(t, true)
+	os.WriteFile(filepath.Join(dir, "routing", "tutor.yaml"), []byte(`
+listeners:
+  tutor: {type: llm, cut_off: fail}
+`), 0o644)
 	a, srv := newServicesApp(t, dir, []byte("a-token-key-shared-by-the-nodes"))
-	if err := a.Reg.Unconfigured("pay"); err != nil {
-		t.Fatalf("test mode needs nothing: %v", err)
+	if err := a.Reg.Unconfigured("tutor"); err == nil {
+		t.Fatal("a language model with no provider waits for one")
 	}
 	b := newBrowser(t, srv)
 	b.signup("admin@example.com", "Admin")
-	// The payment listener is on Payment Checkout; Service Configuration links there.
-	if _, sb, _ := b.get("/admin/services"); strings.Contains(sb, `id="svc-pay"`) || !strings.Contains(sb, `href="/admin/checkout"`) {
-		t.Errorf("Service Configuration leaves the processors to Payment Checkout:\n%s", sb)
-	}
-	code, body, _ := b.get("/admin/checkout")
+	code, body, _ := b.get("/admin/services")
 	if code != http.StatusOK {
 		t.Fatalf("admin page: %d\n%s", code, body)
 	}
-	for _, want := range []string{`id="svc-pay-stripe"`, `id="svc-pay-paypal"`, `id="svc-pay-mollie"`, `id="svc-pay-square"`, `id="svc-pay-amazonpay"`,
-		`name="use_stripe"`, `name="rank_stripe"`, `name="s_stripe_secret_key"`, `name="s_paypal_client_id"`, `name="s_amazonpay_private_key"`, `<textarea id="f-s_amazonpay_private_key"`,
-		`name="s_mode"`, `name="s_route_by"`, "<dt>brand_name</dt><dd>Walk Club</dd>"} {
+	for _, want := range []string{`id="svc-tutor-claude"`, `id="svc-tutor-openai"`, `id="svc-tutor-kimi"`,
+		`name="use_claude"`, `name="rank_claude"`, `name="s_kimi_api_key"`, `name="s_openai_model"`, "<dt>cut_off</dt><dd>fail</dd>"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page lacks %q", want)
 		}
 	}
-	if strings.Contains(body, `name="s_providers"`) || strings.Contains(body, `name="s_brand_name"`) {
-		t.Error("providers is derived from the cards; brand_name is the routing's")
+	if strings.Contains(body, `name="s_providers"`) || strings.Contains(body, `name="s_cut_off"`) && strings.Count(body, `name="s_cut_off"`) > 1 {
+		t.Error("providers is derived from the cards; cut_off is the routing's on tutor's card")
 	}
 	// A provider not in use is one line, its tick box: its settings show
-	// once ticked, and ask the browser for nothing — PayPal alone saves with
-	// Square's location left empty.
-	if !strings.Contains(body, `<div class="provider-settings" data-dd-show-if="use_square=1" hidden>`) {
+	// once ticked, and ask the browser for nothing — one provider saves with
+	// another's model left empty.
+	if !strings.Contains(body, `<div class="provider-settings" data-dd-show-if="use_kimi=1" hidden>`) {
 		t.Error("an unticked provider's settings are hidden until it is ticked")
 	}
-	if strings.Contains(body, `name="s_square_location_id" value="" required`) || !strings.Contains(body, "Required to use square.") {
-		t.Error("square's location is required only for using square, not by the browser")
+	if strings.Contains(body, `name="s_kimi_model" value="" required`) || !strings.Contains(body, "Required to use kimi.") {
+		t.Error("kimi's model is required only for using kimi, not by the browser")
 	}
-	// Stripe and PayPal in use, PayPal first; live.
-	code, body, _ = b.post("/admin/checkout", url.Values{"op": {"service"}, "listener": {"pay"}, "s_mode": {"live"},
-		"use_stripe": {"1"}, "rank_stripe": {"2"}, "s_stripe_secret_key": {"sk_test_abc"},
-		"use_paypal": {"1"}, "rank_paypal": {"1"}, "s_paypal_client_id": {"cid"}, "s_paypal_secret": {"shh"}, "s_paypal_environment": {"sandbox"}})
+	// Claude and Kimi in use, Kimi first.
+	code, body, _ = b.post("/admin/services", url.Values{"listener": {"tutor"},
+		"use_claude": {"1"}, "rank_claude": {"2"}, "s_claude_model": {"claude-test"}, "s_claude_api_key": {"sk_test_abc"},
+		"use_kimi": {"1"}, "rank_kimi": {"1"}, "s_kimi_model": {"kimi-test"}, "s_kimi_api_key": {"shh-kimi"}})
 	if code != http.StatusSeeOther {
 		t.Fatalf("save: %d\n%s", code, extractAlert(body))
 	}
-	if err := a.Reg.Unconfigured("pay"); err != nil {
+	if err := a.Reg.Unconfigured("tutor"); err != nil {
 		t.Fatalf("configured: %v", err)
 	}
-	if s := a.Reg.Settings("pay"); s["providers"] != "paypal, stripe" || s["mode"] != "live" || s["stripe_secret_key"] != "sk_test_abc" || s["paypal_secret"] != "shh" {
+	if s := a.Reg.Settings("tutor"); s["providers"] != "kimi, claude" || s["claude_api_key"] != "sk_test_abc" || s["kimi_api_key"] != "shh-kimi" {
 		t.Fatalf("settings: %v", s)
 	}
-	code, body, _ = b.get("/admin/checkout")
-	if !strings.Contains(body, `<div class="provider-settings" data-dd-show-if="use_paypal=1">`) || !strings.Contains(body, `data-dd-show-if="use_mollie=1" hidden`) {
+	code, body, _ = b.get("/admin/services")
+	if !strings.Contains(body, `<div class="provider-settings" data-dd-show-if="use_kimi=1">`) || !strings.Contains(body, `data-dd-show-if="use_openai=1" hidden`) {
 		t.Error("a provider in use shows its settings, the others not")
 	}
-	if p, st, m := strings.Index(body, `id="svc-pay-paypal"`), strings.Index(body, `id="svc-pay-stripe"`), strings.Index(body, `id="svc-pay-mollie"`); !(p < st && st < m) {
+	if k, c, o := strings.Index(body, `id="svc-tutor-kimi"`), strings.Index(body, `id="svc-tutor-claude"`), strings.Index(body, `id="svc-tutor-openai"`); !(k < c && c < o) {
 		t.Error("the providers in use come first, in their order")
 	}
-	if code != http.StatusOK || !strings.Contains(body, `name="use_paypal" value="1" checked`) || !strings.Contains(body, `name="rank_paypal" min="1" step="1" value="1"`) || !strings.Contains(body, `name="rank_stripe" min="1" step="1" value="2"`) || strings.Contains(body, `name="use_mollie" value="1" checked`) {
+	if code != http.StatusOK || !strings.Contains(body, `name="use_kimi" value="1" checked`) || !strings.Contains(body, `name="rank_kimi" min="1" step="1" value="1"`) || !strings.Contains(body, `name="rank_claude" min="1" step="1" value="2"`) || strings.Contains(body, `name="use_openai" value="1" checked`) {
 		t.Fatalf("the cards after the save:\n%s", body)
 	}
-	if strings.Contains(body, "sk_test_abc") || strings.Contains(body, "shh") || !strings.Contains(body, `name="clear_stripe_secret_key"`) {
-		for _, w := range []string{"sk_test_abc", "shh"} {
-			if i := strings.Index(body, w); i >= 0 {
-				t.Logf("%s at: %s", w, body[max(0, i-200):min(len(body), i+100)])
-			}
-		}
+	if strings.Contains(body, "sk_test_abc") || strings.Contains(body, "shh-kimi") || !strings.Contains(body, `name="clear_kimi_api_key"`) {
 		t.Fatal("a provider's secret is never shown again")
 	}
-	// Square ticked without its token: the listener waits, and says why.
-	code, body, _ = b.post("/admin/checkout", url.Values{"op": {"service"}, "listener": {"pay"}, "s_mode": {"live"}, "use_stripe": {"1"}, "use_square": {"1"}, "s_square_location_id": {"L1"}})
+	// OpenAI ticked without its key: the listener waits, and says why.
+	code, body, _ = b.post("/admin/services", url.Values{"listener": {"tutor"}, "use_kimi": {"1"}, "use_openai": {"1"}, "s_openai_model": {"gpt-test"}})
 	if code != http.StatusSeeOther {
-		t.Fatalf("save square: %d\n%s", code, extractAlert(body))
+		t.Fatalf("save openai: %d\n%s", code, extractAlert(body))
 	}
-	if err := a.Reg.Unconfigured("pay"); err == nil || !strings.Contains(err.Error(), "square") || !strings.Contains(err.Error(), "access_token is required") {
-		t.Fatalf("square without its token: %v", err)
+	if err := a.Reg.Unconfigured("tutor"); err == nil || !strings.Contains(err.Error(), "openai_api_key is required") {
+		t.Fatalf("openai without its key: %v", err)
 	}
-	if s := a.Reg.Settings("pay"); s["providers"] != "stripe, square" {
+	if s := a.Reg.Settings("tutor"); s["providers"] != "openai, kimi" {
 		t.Fatalf("providers: %q", s["providers"])
 	}
-	// Amazon Pay ticked with its key: open, and the pages admit its script.
-	key, _ := rsa.GenerateKey(rand.Reader, 2048)
-	pemKey := string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))
-	code, body, _ = b.post("/admin/checkout", url.Values{"op": {"service"}, "listener": {"pay"}, "s_mode": {"live"}, "use_amazonpay": {"1"},
-		"s_amazonpay_merchant_id": {"A1M"}, "s_amazonpay_store_id": {"amzn1.application-oa2-client.x"}, "s_amazonpay_public_key_id": {"SANDBOX-K"}, "s_amazonpay_private_key": {pemKey}})
-	if code != http.StatusSeeOther {
-		t.Fatalf("save amazonpay: %d\n%s", code, extractAlert(body))
+	// Nothing ticked: the providers setting is forgotten.
+	if code, body, _ := b.post("/admin/services", url.Values{"listener": {"tutor"}}); code != http.StatusSeeOther {
+		t.Fatalf("save none: %d\n%s", code, extractAlert(body))
 	}
-	if err := a.Reg.Unconfigured("pay"); err != nil {
-		t.Fatalf("amazonpay: %v", err)
-	}
-	if _, _, h := b.get("/"); !strings.Contains(h.Get("Content-Security-Policy"), "script-src 'self' https://static-na.payments-amazon.com") || !strings.Contains(h.Get("Content-Security-Policy"), "frame-src https://www.youtube-nocookie.com https://player.vimeo.com https://static-na.payments-amazon.com") {
-		t.Fatalf("the CSP admits Amazon Pay: %s", h.Get("Content-Security-Policy"))
-	}
-	// Nothing ticked, back to test mode: runs again with no provider.
-	if code, body, _ := b.post("/admin/checkout", url.Values{"op": {"service"}, "listener": {"pay"}, "s_mode": {"test"}}); code != http.StatusSeeOther {
-		t.Fatalf("save test: %d\n%s", code, extractAlert(body))
-	}
-	if err := a.Reg.Unconfigured("pay"); err != nil {
-		t.Fatalf("test mode again: %v", err)
-	}
-	if s := a.Reg.Settings("pay"); s["providers"] != "" {
+	if s := a.Reg.Settings("tutor"); s["providers"] != "" {
 		t.Fatalf("providers forgotten: %q", s["providers"])
-	}
-	if _, _, h := b.get("/"); strings.Contains(h.Get("Content-Security-Policy"), "amazon") {
-		t.Fatalf("the CSP is the app's own again: %s", h.Get("Content-Security-Policy"))
 	}
 }
 
 // A card shows only its mandatory settings; the others fold under Advanced.
 // A setting that is one of a few choices is a select, and the settings of
-// the other choices are drawn hidden (showif.js switches them): the image
-// listener keeps its pictures in the media library unless a bucket is chosen.
+// the other choices are drawn hidden (showif.js switches them): the media
+// listener keeps its files in the media library unless a bucket is chosen.
 func TestServiceConfigurationAdvancedAndChoices(t *testing.T) {
 	if os.Getenv("DDF_TEST_MYSQL_DSN") != "" {
 		t.Skip("the routed fixture is SQLite")
@@ -408,7 +425,7 @@ func TestServiceConfigurationAdvancedAndChoices(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "routing", "walkclub.yaml"), []byte(fmt.Sprintf(`
 listeners:
   db:       {type: sqlite, dsn: %q}
-  pictures: {type: image, providers: openai}
+  library:  {type: media}
 routes:
   default: {source: db, flows_to: [db]}
 `, filepath.Join(dir, "club.db"))), 0o644)
@@ -419,16 +436,16 @@ routes:
 	if code != http.StatusOK {
 		t.Fatalf("admin page: %d\n%s", code, body)
 	}
-	card := body[strings.Index(body, `id="svc-pictures"`):]
+	card := body[strings.Index(body, `id="svc-library"`):]
 	adv := strings.Index(card, `<details class="advanced"`)
 	if adv < 0 {
 		t.Fatalf("no Advanced fold:\n%s", card)
 	}
-	if k := strings.Index(card, `name="s_openai_api_key"`); k < 0 || k > adv {
-		t.Errorf("the provider's key is a mandatory setting, shown before the fold")
+	if k := strings.Index(card, `name="s_token"`); k < 0 || k > adv {
+		t.Errorf("the library's token is a mandatory setting, shown before the fold")
 	}
-	if s := strings.Index(card, `name="s_storage"`); s < adv || !strings.Contains(card, `<select id="f-s_storage" name="s_storage"`) || !strings.Contains(card, `<option value="media" selected>`) {
-		t.Errorf("storage is an optional choice, a select under Advanced, media chosen")
+	if s := strings.Index(card, `name="s_store"`); s < adv || !strings.Contains(card, `<select id="f-s_store" name="s_store"`) || !strings.Contains(card, `<option value="dd-media" selected>`) {
+		t.Errorf("the store is an optional choice, a select under Advanced, the media library chosen")
 	}
 	for _, f := range []string{"s_bucket", "s_access_key", "s_endpoint"} {
 		i := strings.Index(card, `data-dd-field="`+f+`"`)

@@ -10,8 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/timeofmind/data-driven-framework-go/listener"
-	"github.com/timeofmind/data-driven-framework-go/listener/mail"
+	"github.com/timeofmind/data-driven-framework-listeners/mail"
 )
 
 // The password reset: /forgot saves a reset record for an account, which
@@ -39,15 +38,7 @@ routes:
 		t.Skip("the routed fixture is SQLite")
 	}
 	a, srv := newTestAppAt(t, dir)
-	var ml *mail.Listener
-	for _, l := range a.Reg.Listeners {
-		if m, ok := listener.Unwrap(l).(*mail.Listener); ok {
-			ml = m
-		}
-	}
-	if ml == nil {
-		t.Fatal("no mail listener")
-	}
+	ml := endpointOf[*mail.Mailer](t, a, "mail")
 	type sent struct{ to, subject, body string }
 	mails := make(chan sent, 4)
 	ml.Send = func(ctx context.Context, to, subject, body string) error {
@@ -187,10 +178,10 @@ routes:
 	}
 
 	a, srv := newTestAppAt(t, setup(true))
-	ml := a.mailer()
-	if ml == nil {
+	if a.mailer() == "" {
 		t.Fatal("no mail listener")
 	}
+	ml := endpointOf[*mail.Mailer](t, a, a.mailer())
 	type sent struct{ to, subject, body string }
 	mails := make(chan sent, 4)
 	ml.Send = func(ctx context.Context, to, subject, body string) error {

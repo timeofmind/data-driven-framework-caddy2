@@ -8,8 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/timeofmind/data-driven-framework-go/listener"
-	"github.com/timeofmind/data-driven-framework-go/listener/llm"
+	"github.com/timeofmind/data-driven-framework-listeners/llm"
 )
 
 // A class routed to an llm listener: saving a record asks the question
@@ -79,15 +78,7 @@ system: "You name walking routes."
 prompt: "Name a {{.route.distance_km}} km route for {{.member.name}}."
 `), 0o644)
 	a, _ := newTestAppAt(t, dir)
-	var ll *llm.Listener
-	for _, l := range a.Reg.Listeners {
-		if x, ok := listener.Unwrap(l).(*llm.Listener); ok {
-			ll = x
-		}
-	}
-	if ll == nil {
-		t.Fatal("no llm listener")
-	}
+	ll := endpointOf[*llm.Asker](t, a, "coach")
 	var asked []string
 	ll.Call = func(ctx context.Context, p *llm.Provider, req *llm.Request) (*llm.Response, error) {
 		asked = append(asked, p.Name+": "+req.Prompt)

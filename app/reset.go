@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/timeofmind/data-driven-framework-go/listener"
-	"github.com/timeofmind/data-driven-framework-go/listener/mail"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
 	"github.com/timeofmind/data-driven-framework-go/ux"
 )
@@ -61,19 +60,40 @@ func passwordMark(acct *runtime.Record, slot string) int64 {
 	return int64(binary.BigEndian.Uint64(sum[:8]) >> 1)
 }
 
-// mailer is the app's configured mail listener, nil when it has none (yet).
-func (a *App) mailer() *mail.Listener {
-	names := make([]string, 0, len(a.Reg.Listeners))
-	for name := range a.Reg.Listeners {
-		names = append(names, name)
+// mailer names the app's mail listener that is open — the first, by name,
+// of the routing's listeners of type smtp or mail — "" when it has none (yet).
+func (a *App) mailer() string {
+	if a.Reg.Routing == nil {
+		return ""
+	}
+	names := make([]string, 0, len(a.Reg.Routing.Listeners))
+	for name, cfg := range a.Reg.Routing.Listeners {
+		if cfg.Type == "smtp" || cfg.Type == "mail" {
+			names = append(names, name)
+		}
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		if ml, ok := listener.Unwrap(a.Reg.Listeners[name]).(*mail.Listener); ok && a.Reg.Unconfigured(name) == nil {
-			return ml
+		if a.outletOpen(name) {
+			return name
 		}
 	}
-	return nil
+	return ""
+}
+
+// outletOpen reports whether a listener of the routing is a destination
+// that is open: one a question can be put to (Registry.Ask).
+func (a *App) outletOpen(name string) bool {
+	_, ok := listener.Unwrap(a.Reg.Listeners[name]).(*listener.Outlet)
+	return ok
+}
+
+// sendMail hands the app's own mail (a reset link, an admin's sign-in link)
+// to a mail listener as a message of its own: to, subject, body. It is about
+// no record, so nothing is kept of it.
+func (a *App) sendMail(ctx context.Context, name, to, subject, body string) error {
+	_, err := a.Reg.Ask(ctx, name, map[string]any{"to": to, "subject": subject, "body": body})
+	return err
 }
 
 func (a *App) resetTTL() time.Duration {
@@ -98,7 +118,7 @@ func (a *App) forgot(rq *request) error {
 	au := a.auth.Class.Auth
 	label := strings.ToLower(a.auth.Class.Slot(au.Login).EffectiveLabel())
 	data := map[string]any{"LoginLabel": label, "Login": "", "Expires": humanDuration(a.resetTTL())}
-	if a.resetClass() == "" && a.mailer() == nil {
+	if a.resetClass() == "" && a.mailer() == "" {
 		data["NoMail"] = true
 		a.site.Render(a.webRequest(rq), "forgot", "Reset your password", data)
 		return nil
@@ -162,7 +182,7 @@ func (a *App) startReset(rq *request, acct *runtime.Record, login string) error 
 // mailReset mails the built-in reset link.
 func (a *App) mailReset(rq *request, acct *runtime.Record, login string) error {
 	ml := a.mailer()
-	if ml == nil {
+	if ml == "" {
 		return errors.New("the app has no mail listener set up")
 	}
 	tok := a.signer.Sign(ux.Claims{Page: resetPage, Class: a.auth.Class.Name, ID: acct.ID(),
@@ -178,7 +198,7 @@ To choose a new password, open this link:
 It works once, for %s. If you did not ask for this, ignore this message: your password stays as it is.
 `, name, login, link, humanDuration(a.resetTTL()))
 	a.log.Info("password reset requested", "account", acct.ID())
-	return ml.SendMessage(rq.ctx(), login, "Reset your "+name+" password", body)
+	return a.sendMail(rq.ctx(), ml, login, "Reset your "+name+" password", body)
 }
 
 // resetByCode is the unused, unexpired reset record with this code, with

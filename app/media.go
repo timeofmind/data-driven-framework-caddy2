@@ -17,9 +17,9 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/timeofmind/data-driven-framework-go/listener/media"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
 	"github.com/timeofmind/data-driven-framework-go/ux"
+	"github.com/timeofmind/data-driven-framework-listeners/media"
 )
 
 // The admin area every app has: the server's own sections — Service

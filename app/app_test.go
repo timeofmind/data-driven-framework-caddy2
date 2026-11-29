@@ -26,6 +26,7 @@ import (
 	"github.com/muktihari/fit/profile/mesgdef"
 	"github.com/muktihari/fit/profile/typedef"
 
+	"github.com/timeofmind/data-driven-framework-go/listener"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
 )
 
@@ -580,4 +581,21 @@ func TestUML(t *testing.T) {
 	if code, _, _ := b.get("/uml/nope"); code != http.StatusNotFound {
 		t.Errorf("unknown diagram: %d", code)
 	}
+}
+
+// endpointOf is the endpoint behind a listener of the app's routing, for a
+// test to put its stand-in for the outside service in (a mailer's Send, a
+// language model's Call, an HTTP client pointed at httptest). The app itself
+// never reaches for one: it only asks (Registry.Ask) and pushes.
+func endpointOf[T any](t *testing.T, a *App, name string) T {
+	t.Helper()
+	o, ok := listener.Unwrap(a.Reg.Listeners[name]).(*listener.Outlet)
+	if !ok {
+		t.Fatalf("listener %s is not a destination that is open", name)
+	}
+	d, ok := o.Dest.(T)
+	if !ok {
+		t.Fatalf("listener %s is a %T", name, o.Dest)
+	}
+	return d
 }

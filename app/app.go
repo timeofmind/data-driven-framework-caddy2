@@ -19,7 +19,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,22 +28,6 @@ import (
 	"github.com/timeofmind/data-driven-framework-go/expr"
 	"github.com/timeofmind/data-driven-framework-go/generator"
 	"github.com/timeofmind/data-driven-framework-go/listener"
-	"github.com/timeofmind/data-driven-framework-go/listener/appbuilder"
-	"github.com/timeofmind/data-driven-framework-go/listener/cloudflare"
-	_ "github.com/timeofmind/data-driven-framework-go/listener/elasticsearch"
-	"github.com/timeofmind/data-driven-framework-go/listener/hooks"
-	_ "github.com/timeofmind/data-driven-framework-go/listener/http"
-	_ "github.com/timeofmind/data-driven-framework-go/listener/image"
-	"github.com/timeofmind/data-driven-framework-go/listener/imap"
-	"github.com/timeofmind/data-driven-framework-go/listener/llm"
-	"github.com/timeofmind/data-driven-framework-go/listener/mail"
-	_ "github.com/timeofmind/data-driven-framework-go/listener/media"
-	_ "github.com/timeofmind/data-driven-framework-go/listener/openapi"
-	"github.com/timeofmind/data-driven-framework-go/listener/payment"
-	_ "github.com/timeofmind/data-driven-framework-go/listener/paypal"
-	_ "github.com/timeofmind/data-driven-framework-go/listener/reserved"
-	_ "github.com/timeofmind/data-driven-framework-go/listener/s3"
-	_ "github.com/timeofmind/data-driven-framework-go/listener/shipping"
 	_ "github.com/timeofmind/data-driven-framework-go/listener/sql"
 	"github.com/timeofmind/data-driven-framework-go/model"
 	"github.com/timeofmind/data-driven-framework-go/routing"
@@ -52,6 +35,19 @@ import (
 	"github.com/timeofmind/data-driven-framework-go/shop"
 	"github.com/timeofmind/data-driven-framework-go/ux"
 	webux "github.com/timeofmind/data-driven-framework-go/web-ux"
+	_ "github.com/timeofmind/data-driven-framework-listeners/appbuilder"
+	"github.com/timeofmind/data-driven-framework-listeners/cloudflare"
+	_ "github.com/timeofmind/data-driven-framework-listeners/elasticsearch"
+	_ "github.com/timeofmind/data-driven-framework-listeners/httpget"
+	_ "github.com/timeofmind/data-driven-framework-listeners/image"
+	_ "github.com/timeofmind/data-driven-framework-listeners/imap"
+	_ "github.com/timeofmind/data-driven-framework-listeners/llm"
+	_ "github.com/timeofmind/data-driven-framework-listeners/mail"
+	_ "github.com/timeofmind/data-driven-framework-listeners/media"
+	_ "github.com/timeofmind/data-driven-framework-listeners/openapi"
+	_ "github.com/timeofmind/data-driven-framework-listeners/payment"
+	_ "github.com/timeofmind/data-driven-framework-listeners/reserved"
+	_ "github.com/timeofmind/data-driven-framework-listeners/shipping"
 )
 
 // Config configures an App. Everything about the application itself comes
@@ -159,8 +155,7 @@ type App struct {
 	loc           *time.Location
 	signer        *ux.Signer
 	cancel        context.CancelFunc
-	bg            context.Context // the app's lifetime, for what a listener runs in the background
-	hooks         hooks.Hooks     // what a destination takes from the app (readyListener)
+	bg            context.Context // the app's lifetime, for what runs in the background
 	// liveMemo: what checking a change for the event streams cost, kept a
 	// moment, shared by every stream (live.go).
 	liveMemo liveMemo
@@ -170,6 +165,9 @@ type App struct {
 	// checkout: the Payment Checkout page's own settings (pay.go), as last read.
 	checkoutMu   sync.Mutex
 	checkoutVals map[string]string
+	// payHooks: what each payment listener's processor said of its webhook
+	// to the app (pay.go), as last asked.
+	payHooks payHookState
 }
 
 // New loads the model and pages, connects, brings the database up to date
@@ -236,6 +234,9 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		return nil, fmt.Errorf("datadriven: database: %w", err)
 	}
 	reg.SetLocation(loc) // "today" in the model's rules, and every stamp
+	// What a destination's messages are made from is the framework's: the
+	// app's directory (its templates) and its public address (.base_url).
+	reg.Dir, reg.BaseURL = cfg.AppDir, cfg.BaseURL
 	for name, l := range reg.Listeners {
 		if !l.Caps().Schema {
 			continue
@@ -322,158 +323,28 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 			go settleUntilDone(bg, settle, cfg.Logger, settleRetryFirst, settleRetryMax)
 		}
 	}
-	// The destinations that answer records (mail, llm, paypal, shipping)
-	// take what they need from the app: records and their children for
-	// their templates, and the outcome written back onto the record.
-	appHooks := hooks.Hooks{
-		Logger: cfg.Logger,
-		Resolve: func(ctx context.Context, class string, id int64) (map[string]any, error) {
-			rec, err := reg.MustClass(class).Load(ctx, id)
-			if errors.Is(err, runtime.ErrNotFound) {
-				return nil, hooks.ErrGone
-			}
-			if err != nil {
-				return nil, err
-			}
-			reg.LoadLinks(ctx, rec)
-			vals := map[string]any{}
-			for k, v := range rec.Values {
-				vals[k] = v
-			}
-			for _, cv := range runtime.Computed(rec) {
-				vals[cv.Name] = cv.Value
-			}
-			return vals, nil
-		},
-		Children: func(ctx context.Context, class string, id int64, rel string) ([]map[string]any, error) {
-			h := reg.MustClass(class)
-			rec, err := h.Load(ctx, id)
-			if errors.Is(err, runtime.ErrNotFound) {
-				return nil, hooks.ErrGone
-			}
-			if err != nil {
-				return nil, err
-			}
-			kids, err := h.Children(ctx, rec, rel, runtime.Query{Limit: 1000})
-			if err != nil {
-				return nil, err
-			}
-			out := make([]map[string]any, len(kids))
-			for i, k := range kids {
-				reg.LoadLinks(ctx, k)
-				vals := map[string]any{}
-				for f, v := range k.Values {
-					vals[f] = v
-				}
-				for _, cv := range runtime.Computed(k) {
-					vals[cv.Name] = cv.Value
-				}
-				out[i] = vals
-			}
-			return out, nil
-		},
-		Record: recordOutcome(reg),
-		// For a destination that follows work it started (appbuilder: a
-		// build under way): the records to take up again after a restart,
-		// and whether this node leads — its loop runs on the leader alone.
-		Upsert: func(ctx context.Context, class, key string, values map[string]any) (int64, error) {
-			h, err := reg.Class(class)
-			if err != nil {
-				return 0, err
-			}
-			kept := map[string]any{}
-			for k, v := range values {
-				if h.Class.Slot(k) != nil {
-					kept[k] = v
-				}
-			}
-			recs, err := h.List(ctx, runtime.Query{Where: []runtime.Cond{runtime.Eq(key, values[key])}, Limit: 1})
-			if err != nil {
-				return 0, err
-			}
-			var rec *runtime.Record
-			if len(recs) > 0 {
-				rec = recs[0]
-				for k, v := range kept {
-					rec.Values[k] = v
-				}
-			} else {
-				rec = h.New(kept)
-			}
-			if err := h.Save(ctx, rec); err != nil {
-				return 0, err
-			}
-			return rec.ID(), nil
-		},
-		// For a destination that keeps a copy of the app's records elsewhere (a
-		// search index): the records already there, a batch at a time in id order.
-		Each: func(ctx context.Context, class string, after int64, limit int) ([]map[string]any, error) {
-			h, err := reg.Class(class)
-			if err != nil {
-				return nil, err
-			}
-			recs, err := h.List(ctx, runtime.Query{Where: []runtime.Cond{{Field: "id", Op: ">", Value: after}}, OrderBy: "id", Limit: limit})
-			if err != nil {
-				return nil, err
-			}
-			out := make([]map[string]any, len(recs))
-			for i, r := range recs {
-				vals := map[string]any{}
-				for k, v := range r.Values {
-					vals[k] = v
-				}
-				out[i] = vals
-			}
-			return out, nil
-		},
-		Find: func(ctx context.Context, class, slot string, value any) ([]int64, error) {
-			recs, err := reg.MustClass(class).List(ctx, runtime.Query{Where: []runtime.Cond{runtime.Eq(slot, value)}, Limit: 1000})
-			if err != nil {
-				return nil, err
-			}
-			ids := make([]int64, len(recs))
-			for i, r := range recs {
-				ids[i] = r.ID()
-			}
-			return ids, nil
-		},
-		// For a destination that keeps records of what is elsewhere (imap:
-		// an account's mail): a record whose message is gone is removed.
-		Remove: func(ctx context.Context, class string, id int64) error {
-			h, err := reg.Class(class)
-			if err != nil {
-				return err
-			}
-			if err := h.Delete(ctx, id); errors.Is(err, runtime.ErrNotFound) {
-				return hooks.ErrGone
-			} else if err != nil {
-				return err
-			}
-			return nil
-		},
-		// A language model's JSON answer made into a record (an llm template's
-		// import), owned by the asking record's owner.
-		Import:  reg.ImportAnswer,
-		Leading: reg.Leading,
-	}
 	key := cfg.TokenKey
 	if len(key) == 0 {
 		key = []byte(randomToken())
 	}
 	a := &App{cfg: cfg, man: man, Model: m, Reg: reg, Pages: pages, bySlug: map[string]*runtime.Handle{},
-		limiter: newLimiter(), log: cfg.Logger, admins: map[string]bool{}, loc: loc, cancel: cancel, bg: bg, hooks: appHooks}
+		limiter: newLimiter(), log: cfg.Logger, admins: map[string]bool{}, loc: loc, cancel: cancel, bg: bg}
 	for _, ad := range cfg.Admins {
 		if ad = strings.ToLower(strings.TrimSpace(ad)); ad != "" {
 			a.admins[ad] = true
 		}
 	}
 	a.signer = ux.NewSigner(key)
-	for _, l := range reg.Listeners {
-		if err := a.readyListener(listener.Unwrap(l)); err != nil {
+	// Every routed class's template must load now, not at the first delivery.
+	if reg.Routing != nil {
+		if err := reg.CheckTemplates(ctx); err != nil {
 			cancel()
 			reg.Close()
 			return nil, err
 		}
+		// What the routing has the framework ask the services (a route's
+		// every, the routing's asks): on the leader alone.
+		reg.StartAsks(bg)
 	}
 	if p, _ := pages.Match(servicesPath); p != nil {
 		cancel()
@@ -522,7 +393,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	// Payment Checkout is there when the routing names a payment listener.
 	checkoutAt := ""
 	for _, l := range reg.Routing.Listeners {
-		if l.Type == "payment" {
+		if isPaymentType(l.Type) {
 			checkoutAt = checkoutPath
 			if p, _ := pages.Match(checkoutPath); p != nil {
 				checkoutAt = checkoutPathTaken // the app's own page there stays the app's
@@ -592,6 +463,9 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		return fail(err)
 	}
 	go a.watchSettings()
+	if cfg.Staging == "" {
+		a.startPayHooks(a.bg) // a staging copy charges nothing: no processor is told of it
+	}
 	if a.dns != nil && cfg.Staging == "" {
 		a.startDNS(a.bg) // a staging copy never touches the live app's DNS
 	}
@@ -617,88 +491,35 @@ func stagingLink(staging string) string {
 	return staging
 }
 
-// readyListener prepares a listener as the app needs it, at the start and
-// again when an admin configures one on the Service Configuration page:
-// the hooks a destination answers records through, its template directory
-// (every routed class's template must load now, not at the first
-// delivery), the templates kept in a class, and what a builder follows.
-func (a *App) readyListener(l listener.Listener) error {
-	cfg, reg := a.cfg, a.Reg
-	if h, ok := l.(hooks.Hooked); ok {
-		h.SetHooks(a.hooks)
+// reopen opens a destination again with the settings an admin saved
+// (Registry.Reopen), and then does what the app does for one newly open: a
+// zone given its settings is checked and its records put in place, a payment
+// processor is asked for its webhook. What a destination is handed and where
+// its reply is kept are the framework's (runtime/outlet.go): there is
+// nothing of the app's to attach to one.
+func (a *App) reopen(ctx context.Context, name string, settings map[string]string) error {
+	if err := a.Reg.Reopen(ctx, name, settings, nil); err != nil {
+		return err
 	}
-	if _, ok := l.(*cloudflare.Listener); ok {
-		defer a.kickDNS() // a zone given its settings: checked, and its records put in place
+	switch typ := a.Reg.Routing.Listeners[name].Type; {
+	case typ == cloudflare.Type:
+		a.kickDNS()
+	case isPaymentType(typ):
+		a.kickPayHooks()
 	}
-	// A lookup (http) checks its URL's placeholders and mapped slots against the classes routed to it.
-	if c, ok := l.(interface{ CheckRoutes() error }); ok {
-		if err := c.CheckRoutes(); err != nil {
-			return err
-		}
+	// A template of a class routed to it that is missing or broken is said
+	// now; a change that needs it is parked with the same reason.
+	if err := a.Reg.CheckTemplates(ctx); err != nil {
+		a.log.Warn("a destination's template does not load; what needs it is parked", "listener", name, "error", err)
 	}
-	if t, ok := l.(hooks.Templated); ok {
-		if d := t.Dir(); d != "" && !filepath.IsAbs(d) {
-			t.SetDir(filepath.Join(cfg.AppDir, d)) // the app's mail/ or llm/ directory
-		}
-		if t, ok := l.(interface{ CheckTemplates() error }); ok {
-			if err := t.CheckTemplates(); err != nil {
-				return err
-			}
-		}
-	}
-	// A destination with work of its own to do once it is ready (a search index
-	// made and filled with the records already there); on the leader alone.
-	if b, ok := l.(interface{ Begin(context.Context) }); ok {
-		b.Begin(a.bg)
-	}
-	if pl, ok := l.(*payment.Listener); ok {
-		if pl.BaseURL() == "" {
-			pl.SetBaseURL(cfg.BaseURL) // a return_url that is a path of the app
-		}
-		if cfg.BaseURL != "" {
-			pl.SetReturnVia(a.payReturnVia) // the payer comes back through /_dd/pay (pay.go)
-		}
-		pl.Start(a.bg) // settles payments waiting at a processor without the payer; on the leader alone
-	}
-	if ml, ok := l.(*mail.Listener); ok {
-		if ml.BaseURL() == "" {
-			ml.SetBaseURL(cfg.BaseURL)
-		}
-		if tc := ml.TemplateClass; tc != "" {
-			if reg.Model.Class(tc) == nil {
-				return fmt.Errorf("mail listener %s: template_class %s is not in the model", ml.Name(), tc)
-			}
-			ml.Lookup = func(ctx context.Context, name string) (*mail.Template, error) {
-				recs, err := reg.MustClass(tc).List(ctx, runtime.Query{Where: []runtime.Cond{runtime.Eq("name", name)}, Limit: 1})
-				if err != nil || len(recs) == 0 {
-					return nil, err
-				}
-				r := recs[0]
-				return mail.NewTemplate(r.String("to"), r.String("subject"), r.String("body"), r.String("vars"))
-			}
-		}
-	}
-	if ab, ok := l.(*appbuilder.Listener); ok {
-		ab.Start(a.bg) // follows the builds under way; on the leader alone
-	}
-	if im, ok := l.(*imap.Listener); ok {
-		im.Start(a.bg) // keeps the account's mail in the app; on the leader alone
-	}
-	if ll, ok := l.(*llm.Listener); ok {
-		if tc := ll.TemplateClass; tc != "" {
-			if reg.Model.Class(tc) == nil {
-				return fmt.Errorf("llm listener %s: template_class %s is not in the model", ll.Name(), tc)
-			}
-			ll.Lookup = func(ctx context.Context, name string) (*llm.Template, error) {
-				recs, err := reg.MustClass(tc).List(ctx, runtime.Query{Where: []runtime.Cond{runtime.Eq("name", name)}, Limit: 1})
-				if err != nil || len(recs) == 0 {
-					return nil, err
-				}
-				r := recs[0]
-				return llm.NewTemplate(r.String("system"), r.String("prompt"), r.String("model"), int(r.Int("max_tokens")), r.Bool("json"), r.String("vars"))
-			}
-		}
-	}
+	// TODO(listeners): a search index set up after the app has data was
+	// filled with the records already there by the listener itself
+	// (elasticsearch.Begin, at every start, until done). That is now
+	// Registry.Feed, called by whoever knows the destination is new — and
+	// nothing here does: feeding at every start or save would hand every
+	// record of every routed class over again (and for a mail listener,
+	// send it). Needed: a Registry.FeedOnce(ctx, name) that remembers what a
+	// destination was fed, or an admin action that calls Feed.
 	return nil
 }
 
@@ -713,7 +534,7 @@ func openRegistry(m *model.Model, man *Manifest, cfg Config) (*runtime.Registry,
 	if err != nil {
 		return nil, err
 	}
-	if err := shop.Route(rt, m); err != nil { // an app's ShopPayment goes to its payment listener
+	if err := shop.Route(rt, m); err != nil { // an app's ShopPayment goes to its payment processors' listeners
 		return nil, err
 	}
 	// A destination the routing names without all its settings (a bucket
@@ -1005,37 +826,6 @@ func tokenHash(tok string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// recordOutcome writes what a destination (mail, a language model) reports
-// about a record onto it — the slots the class has, through the normal save
-// path, so the outcome is logged, replicated and pushed like any change.
-func recordOutcome(reg *runtime.Registry) func(ctx context.Context, class string, id int64, values map[string]any) error {
-	return func(ctx context.Context, class string, id int64, values map[string]any) error {
-		h := reg.MustClass(class)
-		rec, err := h.Load(ctx, id)
-		if errors.Is(err, runtime.ErrNotFound) {
-			return hooks.ErrGone // deleted before its answer landed: the listener skips it
-		}
-		if err != nil {
-			return err
-		}
-		for k, v := range values {
-			if h.Class.Slot(k) != nil {
-				rec.Values[k] = v
-			}
-		}
-		err = h.Save(ctx, rec)
-		// The model refusing the outcome (a rule, a kept slot) will refuse it
-		// again however often it is delivered: say so, and the entry is parked
-		// instead of holding the destination's queue.
-		var fe runtime.FieldErrors
-		var ke *runtime.KeepError
-		if errors.As(err, &fe) || errors.As(err, &ke) {
-			return listener.Permanently(err)
-		}
-		return err
-	}
-}
-
 func randomToken() string {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
@@ -1225,8 +1015,8 @@ const amazonPayHosts = "https://static-na.payments-amazon.com https://static-eu.
 
 // csp is the page's Content Security Policy: the app's own origin alone —
 // pictures also from its media library (MediaPublic) and its image_hosts —
-// and, while a payment listener has Amazon Pay open (a card ticked on the
-// Service Configuration page), Amazon Pay's hosts for its button.
+// and, while the routing's Amazon Pay listener is open (given its keys on
+// Payment Checkout), Amazon Pay's hosts for its button.
 func (a *App) csp() string {
 	img := "img-src 'self' data:"
 	if o := origin(a.cfg.MediaPublic); o != "" {
@@ -1237,13 +1027,9 @@ func (a *App) csp() string {
 			img += " " + h
 		}
 	}
-	for _, l := range a.Reg.Listeners {
-		pl, ok := listener.Unwrap(l).(*payment.Listener)
-		if !ok {
-			continue
-		}
-		for _, k := range pl.Kinds() {
-			if k == "amazonpay" {
+	for _, name := range a.payListenerNames() {
+		if a.Reg.Routing.Listeners[name].Type == "amazonpay" {
+			if a.outletOpen(name) {
 				return "default-src 'self'; " + img + " " + amazonPayHosts + "; style-src 'self'; script-src 'self' " + amazonPayHosts +
 					"; frame-src " + videoHosts + " " + amazonPayHosts + "; connect-src 'self' " + amazonPayHosts + "; form-action 'self' " + amazonPayHosts + "; frame-ancestors 'none'; base-uri 'none'"
 			}

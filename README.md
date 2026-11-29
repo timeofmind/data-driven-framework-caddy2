@@ -76,32 +76,42 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
   Configuration work. It shows the zone's records as Cloudflare holds them, read on each
   visit, and adds, edits and deletes them there; the listener's `records` (what the app
   needs: its mail's SPF and DKIM, its domain's address) are put in place by the leader
-  once the token works, each once (`FrameworkDnsAdded`, `dd_dns_added`), so one an admin
+  once the token works (each a question to the zone's listener, `Registry.Ask` with its
+  action: `verify`, `list`, `put`, `delete`, `check`, `fulfil`), each once (`FrameworkDnsAdded`, `dd_dns_added`), so one an admin
   deleted is offered, not added back. An app's own page at that path keeps it; the
   server's is then at `/admin/_dns`.
-- **Payment Checkout** (`/admin/checkout`, with a `payment` listener in the routing; the
-  framework's `docs/commerce.md`): the payment listener's processors (moved off Service
-  Configuration, which links here), each checked with its processor on every visit
-  (`payment.Verify`: the keys work; Square's location and Stripe's account give their
-  country and currency), the store's country, currency (the payment listener's
-  `currency`) and the countries it sells to, shipping (none by default; the countries
-  shipped to and the shipping listeners' cards), the methods' words, and the offline ways to pay (Interac e-Transfer, in person, bank
-  transfer, cheque) with the store's instructions. The store's
-  settings are kept under `_checkout` in `FrameworkServiceSetting`; pages read them as
-  `shop.ships`, `shop.currency`, `shop.country`. An app's own page at that path keeps it;
-  the server's is then at `/admin/_checkout`.
+- **Payment Checkout** (`/admin/checkout`, with a payment processor's listener in the
+  routing — `paypal`, `stripe`, `mollie`, `square`, `amazonpay`, `klarna`, `razorpay` or
+  `mercadopago`, one listener per processor; the framework's `docs/commerce.md`): each
+  processor's card (moved off Service Configuration, which links here), each one open
+  asked about its account on every visit (`Registry.Ask`, action `verify`: the keys work;
+  Square's location and Stripe's account give their country and currency) and for its
+  webhook (action `ensure_webhook`, on the leader), the store's country, currency (each
+  payment listener's `currency`) and the countries it sells to, shipping (none by default;
+  the countries shipped to and the shipping listeners' cards), the methods' words, and the
+  offline ways to pay (Interac e-Transfer, in person, bank transfer, cheque) with the
+  store's instructions. The store's settings are kept under `_checkout` in
+  `FrameworkServiceSetting`; pages read them as `shop.ships`, `shop.currency`,
+  `shop.country`. An app's own page at that path keeps it; the server's is then at
+  `/admin/_checkout`.
 - **The framework's orders** (`shop`): an app whose model has a `sold:` class gets the
   commerce classes (`shop.Load`), the cart, order, orders and admin order pages for the
-  paths it doesn't have pages at (`shop.LoadSite`), and `ShopPayment` routed to its payment
-  listener (`shop.Route`).
-- **The payment step** (`pay.go`): a form creating a record routed to a payment listener
-  offers the methods the store turned on (`ux.Engine.Pay`); saved, it goes to the payment
-  page `/_dd/pay/<resource>/<id>`, which follows the payment with `pay.js` and sends the
-  payer to the processor. The processors return to `/_dd/pay/<resource>/<id>/return`
-  (`payment.Listener.SetReturnVia`), where the server records the payment approved with
-  the processor's token for the signed-in payer whose payment it is (never an offline
-  one; the payer can't write a payment's status themselves), and `/cancel`; where the payer then goes is a
-  path of the app only.
+  paths it doesn't have pages at (`shop.LoadSite`), and `ShopPayment` routed to each
+  payment processor's listener its routing names (`shop.Route`: started while `new`,
+  captured once `approved`, refunded on `refund`, asked about while it waits on its payer).
+- **The payment step** (`pay.go`): the server takes no payment itself. A form creating a
+  record whose route flows to payment listeners offers one way to pay per listener that
+  is open, named as the routing names it, with the offline ways the store turned on
+  (`ux.Engine.Pay`); saved, it goes to the payment page `/_dd/pay/<resource>/<id>`, which
+  follows the payment with `pay.js` and sends the payer to the processor. The processor
+  returns the payer to `/_dd/pay/<resource>/<id>/return` (the `return_url` the route's
+  template gives it), where the server records the payment approved with the processor's
+  token for the signed-in payer whose payment it is (never an offline one; the payer can't
+  write a payment's status themselves) — a save the route sends on to be captured — and
+  `/cancel`; where the payer then goes is a path of the app only. A processor's webhook,
+  `POST /_dd/pay/hook/<listener>`, is pushed onto the routing layer as it came
+  (`Registry.Push`, under `<listener>-hook`): the routing's `emits` says who takes it —
+  the processor's listener, which says which payments it names, and those payments.
 - **The admin area** is the same in every app and styled by its theme: Service
   Configuration, **Media** (`/admin/media`) and **Admins** (`/admin/admins`) are the
   server's three sections (with **Sign-in**, **Bot Protection** and **DNS** when the app has them), and the app names its own in `admin.yaml` beside `app.yaml`
@@ -182,49 +192,28 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
   or nothing. A refused write is retried with the kept answer, never by asking again.
 - **Lists of a relationship**: a page's list `of:` a has_many shows what the relationship's
   `count` counts — its foreign key or `match`, and its `where` (framework v0.50.30).
-- **Lookups at a web API**: a class routed to an `http` listener (framework
-  `listener/http`) has each new record — and each update that changes a slot its URL reads —
-  looked up with GET at the listener's one https URL, the JSON answer mapped onto the
-  record (`map_<slot>`, `found`, outcome under `record_prefix`) through the normal save
-  path; never an address inside the server's network. The listener's URL placeholders and
-  mapped slots are checked against the routed classes when the app starts.
-- **Language models**: a class routed to an `llm` listener (framework `listener/llm`)
-  has each new record rendered through a template in the app's `llm/` directory (or a
-  record of the listener's `template_class`) and asked of the configured providers in
-  priority order — Claude, OpenAI, Kimi — until one answers; the answer is saved onto
-  the record through the normal save path, so it is pushed to pages and the model's
-  triggers carry it on. The cluster's leader asks; API keys come from the environment.
-- **Apps that build apps**: a class routed to an `appbuilder` listener (framework
-  `listener/appbuilder`) has each new record's description sent to the dd-app-builder
-  API; the entry is confirmed as soon as the API has it, and the handler starts the
-  listener's loop, which follows the build on the cluster's leader (the `Find` and
-  `Leading` hooks find builds under way after a restart) and saves the phase, the
-  progress and the preview's address onto the record through the normal save path.
-- **Records as files in a bucket**: a class routed to an `s3` listener (framework
-  `listener/s3`) has each record put into an S3 bucket — Amazon's or a compatible store —
-  as JSON, as one slot's value, or rendered through a template in the app's `s3/`
-  directory (resolved and checked at start like the mail templates); where the object
-  went is saved onto the record.
-- **DNS records at Cloudflare**: a class routed to a `cloudflare` listener (framework
-  `listener/cloudflare`) has each record kept as a DNS record in the zone named by `zone`;
-  the zone's API token (Zone · DNS · Edit) is given by an admin on Service Configuration,
-  and until then what flows to it is parked. The outcome (`status`, `record_id`) is
-  saved onto the record.
-- **Apps that read mail**: a class routed to an `imap` listener (framework
-  `listener/imap`, `on: [update, delete]`) holds one record per message of an account.
-  The handler starts the listener's loop, which looks at the mail server on the
-  cluster's leader and saves new mail and changed flags through the normal save path
-  (`Upsert`), and deletes the record of a message that is gone (`Remove`). Saving a
-  record's `mailbox` or flags, or deleting it, moves, flags or deletes the message.
+- **Listeners** are the endpoints of `github.com/timeofmind/data-driven-framework-listeners`
+  (mail, shipping, media and buckets, image, llm, http, openapi, cloudflare, imap,
+  appbuilder, elasticsearch, the payment processors), imported here for their
+  registration. Each is handed a message and gives a reply, and nothing else: the
+  framework makes the message from the record and the route's template (the app's
+  directory is `Registry.Dir`, its address `Registry.BaseURL`), keeps the reply on the
+  record, retries and parks, and asks on the schedule the routing sets
+  (`Registry.StartAsks`, on the leader: a build under way, an account's mail, a payment
+  waiting on its payer). The handler attaches nothing to a listener and reaches into
+  none: it checks the templates at start (`Registry.CheckTemplates`), pushes what comes in
+  from outside onto the routing layer (`Registry.Push`: a webhook), and puts a question
+  of its own to a service through `Registry.Ask` — its own mail (a reset or an admin's
+  sign-in link: `to`, `subject`, `body`), a DNS zone as it is, whether a processor's keys
+  work. See that repository's `docs/how-the-framework-uses-listeners.md`.
 - **Read your writes across the nodes**: every answer sets a `dd_seen` cookie with the
   newest change this node had applied, and every request waits (briefly) for the version
   the browser carries — so a page or API read a load balancer sends to the other node is
   never older than the browser's last write; the JSON API also takes `_seen` and answers
   `_version` / `X-DD-Version`.
-- **Shops**: the framework's `shipping` and `paypal` listeners (a test mode that charges
-  nothing), receipts by mail on an update, and the cart library served at `/_dd/cart.js`
-  are wired here like mail: any listener taking hooks gets the app's records, their
-  children and the write-back. See the framework's `docs/shop-library.md`.
+- **Shops**: a shipping listener's quotes, the processors' test mode (`mode: test`: a
+  payment is captured at once and nothing is charged), receipts by mail on an update, and
+  the cart library served at `/_dd/cart.js`. See the framework's `docs/shop-library.md`.
 - **File uploads** into an upload view's class (one with an `import` block): built-in
   readers for FIT (Garmin, COROS, Suunto, Wahoo, Polar), GPX, TCX and timing-system
   CSV produce device-neutral fields; the model's import block decides what they become.

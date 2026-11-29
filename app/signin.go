@@ -17,7 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/timeofmind/data-driven-framework-go/listener/signin"
+	"github.com/timeofmind/data-driven-framework-go/listener"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
 )
 
@@ -25,7 +25,7 @@ import (
 // have elsewhere — Google, or any OpenID Connect provider — instead of a
 // password of their own.
 //
-// An app has it when its routing names a signin listener (listener/signin:
+// An app has it when its routing names a signin listener (listener.SigninType:
 // one that carries no data) — placed there, like any listener's entry, by
 // whoever sets the app up; the server decides nothing about it. Such an
 // app's admin area has the Sign-in page (signinPath), where an owner sets
@@ -94,7 +94,7 @@ func signinRouted(reg *runtime.Registry) bool {
 		return false
 	}
 	for _, cfg := range reg.Routing.Listeners {
-		if cfg.Type == signin.Type {
+		if cfg.Type == listener.SigninType {
 			return true
 		}
 	}

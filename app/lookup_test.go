@@ -10,8 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/timeofmind/data-driven-framework-go/listener"
-	ddhttp "github.com/timeofmind/data-driven-framework-go/listener/http"
+	"github.com/timeofmind/data-driven-framework-listeners/httpget"
 )
 
 // A class routed to an http listener: saving a record looks it up at the one
@@ -63,11 +62,7 @@ routes:
   CfcLookup: {source: db, flows_to: [db, {listener: cfc, on: [create, update]}]}
 `), 0o644)
 	a, srv := newTestAppAt(t, dir)
-	for _, l := range a.Reg.Listeners {
-		if x, ok := listener.Unwrap(l).(*ddhttp.Listener); ok {
-			x.Client = api.Client() // the test server is on 127.0.0.1, which the real client refuses
-		}
-	}
+	endpointOf[*httpget.Lookup](t, a, "cfc").Client = api.Client() // the test server is on 127.0.0.1, which the real client refuses
 	b := newBrowser(t, srv)
 	b.signup("lookup@example.com", "Lookup")
 	resp, err := b.c.Get(srv.URL + "/api/v1/me")
