@@ -49,9 +49,14 @@ func isPaymentType(typ string) bool {
 	return false
 }
 
-// payListenerNames are the routing's payment listeners — one per processor —
+// payListenerNames are the processors payments may be made through: the
+// ones the owner ticked on Payment Checkout, in their order, and any the
+// routing file names itself (paychoice.go).
+func (a *App) payListenerNames() []string { return a.payInUse() }
+
+// payAllNames are every processor's listener in the routing, in use or not,
 // sorted by name.
-func (a *App) payListenerNames() []string {
+func (a *App) payAllNames() []string {
 	if a.Reg.Routing == nil {
 		return nil
 	}
@@ -77,16 +82,26 @@ func (a *App) payListenersFor(class string) []string {
 	if !ok {
 		return nil
 	}
-	var out []string
-	seen := map[string]bool{}
+	managed := managedBy(rt)
+	routed := map[string]bool{}
+	var named []string // the processors the routing file names itself, in the route's order
 	for _, d := range r.FlowsTo {
-		if d.Listener == "" || seen[d.Listener] || !isPaymentType(rt.Listeners[d.Listener].Type) {
+		if d.Listener == "" || routed[d.Listener] || !isPaymentType(rt.Listeners[d.Listener].Type) {
 			continue
 		}
-		seen[d.Listener] = true
-		out = append(out, d.Listener)
+		routed[d.Listener] = true
+		if managed[d.Listener] == "" {
+			named = append(named, d.Listener)
+		}
 	}
-	return out
+	// The ones the owner ticked, in the owner's order, then those.
+	var out []string
+	for _, name := range a.payInUse() {
+		if routed[name] && managed[name] != "" {
+			out = append(out, name)
+		}
+	}
+	return append(out, named...)
 }
 
 // payMode is a payment listener's mode as it is opened: test (its setting,
@@ -121,6 +136,12 @@ func (a *App) payOffer(class string) *ux.PayOffer {
 		} else {
 			live = true
 		}
+		if a.payStandIn(name) {
+			// A store in test mode that has chosen no processor: a test
+			// payment, in no processor's name.
+			t := payment.TestMethod()
+			m.Kind, m.Label, m.Note = t.Kind, t.Label, t.Note
+		}
 		label, note := m.Label, m.Note
 		if v := words["label_"+m.Name]; v != "" {
 			label = v
@@ -134,7 +155,9 @@ func (a *App) payOffer(class string) *ux.PayOffer {
 			pm.Submit = "Continue to " + label
 		case "test":
 			pm.Submit = "Pay (test — nothing charged)"
-			pm.Note = note + " Test mode: nothing will be charged."
+			if m.Kind != "test" {
+				pm.Note = note + " Test mode: nothing will be charged."
+			}
 		}
 		if v := words["button"]; v != "" {
 			pm.Submit = v
@@ -142,6 +165,15 @@ func (a *App) payOffer(class string) *ux.PayOffer {
 		o.Methods = append(o.Methods, pm)
 	}
 	o.Test = len(o.Methods) > 0 && !live
+	if o.Default == "" {
+		// The owner's choice on the payment listener's card.
+		for _, marker := range paymentMarkers(a.Reg.Routing) {
+			if d := strings.TrimSpace(a.Reg.Settings(marker)["default"]); d != "" {
+				o.Default = d
+				break
+			}
+		}
+	}
 	// The offline ways to pay the store turned on (an e-Transfer, in person …).
 	// A payment made with one reaches no listener: the shop model has it
 	// wait for an admin, who records the money received.
@@ -265,7 +297,7 @@ func (a *App) payHookSaid(name string) (string, bool) {
 // while a processor could not be asked. On the leader alone — one node sets
 // a webhook up.
 func (a *App) startPayHooks(ctx context.Context) {
-	if len(a.payListenerNames()) == 0 {
+	if len(a.payAllNames()) == 0 {
 		return
 	}
 	kick := make(chan struct{}, 1)
@@ -530,6 +562,11 @@ func (a *App) shopValues() map[string]any {
 		if a.outletOpen(name) {
 			out["currency"] = a.payCurrency(name)
 			break
+		}
+	}
+	if _, has := out["currency"]; !has {
+		if markers := paymentMarkers(a.Reg.Routing); len(markers) > 0 {
+			out["currency"] = a.payCurrency(markers[0])
 		}
 	}
 	return out
