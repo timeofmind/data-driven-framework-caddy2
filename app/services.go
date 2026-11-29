@@ -44,6 +44,9 @@ type serviceView struct {
 	// cards are those. Otherwise the cards are every kind the type offers,
 	// and the admin ticks the ones in use.
 	ProvidersFixed bool
+	// Waiting: an owner activated it and the routing does not name it yet —
+	// nothing is sent to it until the app developer hooks it up.
+	Waiting bool
 }
 
 // providerView is one provider's card: its name (the prefix of its
@@ -85,13 +88,16 @@ type servicesPage struct {
 	Services         []serviceView
 	Checkout         string // Payment Checkout, where the payment (and shipping) services are
 	CheckoutShipping bool
+	Unused           []unusedView // the kinds of service the server offers, to activate under a name
+	UnusedOpen       bool         // the list is shown open (a form in it was refused)
 }
 
 func (a *App) settingsClass() *runtime.Handle { return a.Reg.MustClass("FrameworkServiceSetting") }
 
-// configurable names the routing's listeners the page offers, sorted: the
+// configurable names the services the page holds, sorted: the routing's
 // destinations (not a source — a source's settings are the routing file's)
-// whose type is public in the directory.
+// whose type is public in the directory, and the services an owner
+// activated that the routing does not name yet (unused.go).
 func (a *App) configurable() []string {
 	rt := a.Reg.Routing
 	sources := map[string]bool{}
@@ -107,6 +113,9 @@ func (a *App) configurable() []string {
 		if info, ok := infos[cfg.Type]; !ok || info.Private || cfg.Type == listener.SigninType { // signin has its own page
 			continue
 		}
+		out = append(out, name)
+	}
+	for name := range a.activatedServices() {
 		out = append(out, name)
 	}
 	sort.Strings(out)
@@ -265,6 +274,7 @@ func (a *App) syncSettings(ctx context.Context) {
 	defer a.settingsMu.Unlock()
 	values, _ := storedSettings(ctx, a.Reg, a.cfg.TokenKey, slog.New(slog.DiscardHandler))
 	a.setCheckoutValues(values[checkoutSettings])
+	a.setActivated(values[activatedSettings])
 	for name, cfg := range a.Reg.Routing.Listeners {
 		if _, ok := a.Reg.Listeners[name].(*listener.Switch); !ok {
 			continue
@@ -315,25 +325,47 @@ func (a *App) services(rq *request) error {
 	}
 	pg := servicesPage{NoKey: len(a.cfg.TokenKey) == 0}
 	if rq.r.Method == http.MethodPost {
-		name := rq.r.PostFormValue("listener")
-		if err := a.saveService(rq, name); err != nil {
-			var he *httpError
-			if errors.As(err, &he) {
-				return err
+		rq.r.ParseForm()
+		// Activating or deactivating a service (unused.go) …
+		handled, anchor, msg, err := a.serviceChoice(rq)
+		where := "?done=" + url.QueryEscape(msg) + "#" + url.PathEscape(anchor)
+		if handled {
+			pg.UnusedOpen = err != nil
+		} else { // … or a service's own card
+			name := rq.r.PostFormValue("listener")
+			if err = a.saveService(rq, name); err != nil {
+				var he *httpError
+				if !errors.As(err, &he) {
+					err = fmt.Errorf("%s: %w", name, err)
+				}
 			}
-			pg.Error = fmt.Sprintf("%s: %v", name, err)
-		} else {
-			http.Redirect(rq.w, rq.r, a.url(servicesPath)+"?saved="+url.QueryEscape(name)+"#svc-"+url.PathEscape(name), http.StatusSeeOther)
+			where = "?saved=" + url.QueryEscape(name) + "#svc-" + url.PathEscape(name)
+		}
+		var he *httpError
+		switch {
+		case errors.As(err, &he):
+			return err
+		case err != nil:
+			pg.Error = err.Error()
+		default:
+			http.Redirect(rq.w, rq.r, a.url(servicesPath)+where, http.StatusSeeOther)
 			return nil
 		}
 	} else {
 		// what another node saved, before this one shows its state
 		a.syncSettings(rq.ctx())
+		pg.Message = rq.r.URL.Query().Get("done")
 	}
 	if saved := rq.r.URL.Query().Get("saved"); rq.r.Method != http.MethodPost && saved != "" {
-		if err := a.Reg.Unconfigured(saved); err != nil {
+		cfg, routed, ok := a.serviceCfg(saved)
+		values, _ := storedSettings(rq.ctx(), a.Reg, a.cfg.TokenKey, a.log)
+		switch err := a.serviceProblem(cfg, routed, values[saved]); {
+		case !ok:
+		case err != nil:
 			pg.Message = fmt.Sprintf("Saved %s. It is still not configured: %v", saved, err)
-		} else {
+		case !routed:
+			pg.Message = fmt.Sprintf("Saved %s: configured. Next step: ask your app developer to hook it up.", saved)
+		default:
 			pg.Message = fmt.Sprintf("Saved %s: configured and running.", saved)
 		}
 	}
@@ -351,6 +383,7 @@ func (a *App) services(rq *request) error {
 	if len(pay) > 0 {
 		pg.Checkout, pg.CheckoutShipping = a.url(a.checkoutPath), len(ship) > 0
 	}
+	pg.Unused = a.unusedKinds()
 	a.site.Render(a.webRequest(rq), "services", "Service Configuration", pg)
 	return nil
 }
@@ -362,13 +395,13 @@ func (a *App) serviceViews(ctx context.Context) []serviceView {
 	values, secrets := storedSettings(ctx, a.Reg, a.cfg.TokenKey, a.log)
 	var out []serviceView
 	for _, name := range a.configurable() {
-		cfg := a.Reg.Routing.Listeners[name]
+		cfg, routed, _ := a.serviceCfg(name)
 		info := infos[cfg.Type]
-		sv := serviceView{Name: name, Type: cfg.Type, Summary: info.Summary}
-		if err := a.Reg.Unconfigured(name); err != nil {
+		sv := serviceView{Name: name, Type: cfg.Type, Summary: info.Summary, Waiting: !routed}
+		if err := a.serviceProblem(cfg, routed, values[name]); err != nil {
 			sv.Problem = err.Error()
 		}
-		merged := a.Reg.Settings(name)
+		merged := a.serviceSettings(name, routed, values[name])
 		providers, fixed := providersOf(info, cfg, merged)
 		sv.ProvidersFixed = fixed
 		derived := len(info.Providers) > 0 && !fixed
@@ -545,7 +578,7 @@ func (a *App) saveService(rq *request, name string) error { return a.saveService
 // store keeps a payment listener's currency).
 func (a *App) saveServiceExcept(rq *request, name string, except map[string]bool) error {
 	infos := infosByType()
-	cfg, ok := a.Reg.Routing.Listeners[name]
+	cfg, routed, ok := a.serviceCfg(name)
 	if !ok {
 		return errStatus(http.StatusBadRequest, "No such service")
 	}
@@ -559,7 +592,8 @@ func (a *App) saveServiceExcept(rq *request, name string, except map[string]bool
 	info := infos[cfg.Type]
 	f := rq.r.PostForm
 	ctx := rq.ctx()
-	merged := a.Reg.Settings(name)
+	stored0, _ := storedSettings(ctx, a.Reg, a.cfg.TokenKey, a.log)
+	merged := a.serviceSettings(name, routed, stored0[name])
 	providers, fixed := providersOf(info, cfg, merged)
 	derived := len(info.Providers) > 0 && !fixed
 	settings := listenerSettings(info, derived)
@@ -630,6 +664,12 @@ func (a *App) saveServiceExcept(rq *request, name string, except map[string]bool
 		} else {
 			keep("providers", strings.Join(names, ", "))
 		}
+	}
+	if !routed {
+		// Only activated: not part of the running app, so there is nothing
+		// to open again. Its settings are kept for when it is hooked up.
+		a.log.Info("an activated service was given settings", "service", name, "by", rq.p.ID)
+		return nil
 	}
 	// The stored settings are the truth: the destination opens with them,
 	// or is left waiting with the reason, which the page shows.

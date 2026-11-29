@@ -165,6 +165,9 @@ type App struct {
 	// checkout: the Payment Checkout page's own settings (pay.go), as last read.
 	checkoutMu   sync.Mutex
 	checkoutVals map[string]string
+	// the services owners activated on Service Configuration (unused.go)
+	choicesMu sync.Mutex
+	activated map[string]string
 	// payHooks: what each payment listener's processor said of its webhook
 	// to the app (pay.go), as last asked.
 	payHooks payHookState
@@ -461,6 +464,13 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	})
 	if err != nil {
 		return fail(err)
+	}
+	// What owners chose on the settings pages, as stored: read before the
+	// first request.
+	{
+		values, _ := storedSettings(ctx, a.Reg, a.cfg.TokenKey, slog.New(slog.DiscardHandler))
+		a.setCheckoutValues(values[checkoutSettings])
+		a.setActivated(values[activatedSettings])
 	}
 	go a.watchSettings()
 	if cfg.Staging == "" {

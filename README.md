@@ -80,6 +80,14 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
   action: `verify`, `list`, `put`, `delete`, `check`, `fulfil`), each once (`FrameworkDnsAdded`, `dd_dns_added`), so one an admin
   deleted is offered, not added back. An app's own page at that path keeps it; the
   server's is then at `/admin/_dns`.
+- **Unused services** (on Service Configuration, closed until opened): every kind of
+  service the server was built with, which an owner can activate for the app under a name
+  of their own — the same kind more than once (`unused.go`). An activated service has its
+  card, to be given its keys in advance; they are stored with the app's other settings,
+  for every node. Nothing is sent to it and it is not part of the running app: the page
+  says the next step is the app developer's, who hooks it up by naming it in the routing
+  (`<name>: {type: <kind>}`) and saying what flows to it. It then opens with the settings
+  the owner stored.
 - **Payment Checkout** (`/admin/checkout`, when the routing names a `payment` listener;
   the framework's `docs/commerce.md`): every processor that listener has (PayPal, Stripe,
   Mollie, Square, Amazon Pay, Klarna, Razorpay, Mercado Pago) is a card with a tick box,
