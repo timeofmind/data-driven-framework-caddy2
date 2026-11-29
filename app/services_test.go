@@ -592,6 +592,15 @@ func TestUnusedServices(t *testing.T) {
 			t.Errorf("page lacks %q", want)
 		}
 	}
+	if strings.Contains(body, `name="s_private_network"`) || !strings.Contains(body, `name="s_ca"`) {
+		t.Error("a setting that is the operator's is not on a card; the cluster's certificate authority is")
+	}
+	if code, _, _ := b.post("/admin/services", url.Values{"listener": {"search"}, "s_url": {"https://10.0.0.5:9200"}, "s_private_network": {"true"}}); code != http.StatusSeeOther {
+		t.Fatalf("a save that tries it: %d", code)
+	}
+	if v, _ := storedSettings(context.Background(), a.Reg, key, a.log); v["search"]["private_network"] != "" {
+		t.Fatalf("an owner cannot store the operator's setting: %v", v["search"])
+	}
 	if _, in := a.Reg.Listeners["logs"]; in {
 		t.Fatal("an activated service is not part of the running app")
 	}

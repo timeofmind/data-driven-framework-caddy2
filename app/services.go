@@ -176,14 +176,15 @@ func providerSettings(info listener.Info, kind, name string) []listener.Setting 
 // listenerSettings are the listener-wide settings offered as fields: all
 // of the type's own, less providers when the cards decide it.
 func listenerSettings(info listener.Info, derived bool) []listener.Setting {
-	if !derived {
-		return info.Settings
-	}
 	var out []listener.Setting
 	for _, s := range info.Settings {
-		if s.Name != "providers" {
-			out = append(out, s)
+		if s.Operator {
+			continue // the operator's to give, in the routing file: never on a page
 		}
+		if derived && s.Name == "providers" {
+			continue
+		}
+		out = append(out, s)
 	}
 	return out
 }
