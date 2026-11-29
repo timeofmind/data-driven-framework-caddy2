@@ -553,3 +553,42 @@ func TestPayHook(t *testing.T) {
 		t.Errorf("the payment the webhook names is settled without its payer, and no other: %v / %v", got.String("status"), left.String("status"))
 	}
 }
+
+// What a processor gives for checking its calls as its webhook is set up
+// (Stripe's signing secret) is kept with the listener's settings, sealed,
+// and the listener opened again with it: an owner pastes nothing in.
+func TestPayHookSecretKept(t *testing.T) {
+	if os.Getenv("DDF_TEST_MYSQL_DSN") != "" {
+		t.Skip("the routed fixture is SQLite")
+	}
+	a, srv := newServicesApp(t, checkoutFixture(t), []byte("a-token-key-shared-by-the-nodes"))
+	a.cfg.BaseURL = "https://shop.example"
+	ctx := context.Background()
+	admin := newBrowser(t, srv)
+	admin.signup("admin@example.com", "Admin")
+	if code, body, _ := admin.post("/admin/checkout", url.Values{"op": {"service"}, "listener": {"pay"}, "s_mode": {"live"}, "use_stripe": {"1"}, "s_stripe_secret_key": {"sk_test_x"}}); code != http.StatusSeeOther {
+		t.Fatalf("stripe ticked, live: %d %s", code, extractAlert(body))
+	}
+	var asked []*endpoint.Message
+	stubListener(t, a, "pay", func(m *endpoint.Message) (endpoint.Reply, error) {
+		asked = append(asked, m)
+		return endpoint.Reply{"webhook": "ok", "webhook_id": "we_1", "settings": map[string]string{"stripe_webhook_secret": "whsec_given", "mode": "test", "square_webhook_signature_key": "not-its-own"}}, nil
+	})
+	if !a.ensurePayHooks(ctx) {
+		t.Fatal("the webhook was not set up")
+	}
+	if len(asked) != 1 || asked[0].Text("action") != "ensure_webhook" || asked[0].Text("provider") != "stripe" || asked[0].Text("webhook_url") != "https://shop.example/_dd/pay/hook/pay" {
+		t.Fatalf("asked %d times: %v", len(asked), asked)
+	}
+	stored, secret := storedSettings(ctx, a.Reg, a.cfg.TokenKey, a.log)
+	if !secret["pay"]["stripe_webhook_secret"] {
+		t.Error("the signing secret is not kept as a secret")
+	}
+	if got := stored["pay"]; got["stripe_webhook_secret"] != "whsec_given" || got["mode"] != "live" || got["square_webhook_signature_key"] != "" {
+		t.Fatalf("kept: only the provider's own, and what it gave: %v", got)
+	}
+	// It is a secret: the page never shows it.
+	if _, body, _ := admin.get("/admin/checkout"); strings.Contains(body, "whsec_given") {
+		t.Error("the signing secret is on the page")
+	}
+}

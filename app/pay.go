@@ -414,6 +414,7 @@ func (a *App) ensurePayHooks(ctx context.Context) bool {
 				}
 			case replyText(reply["webhook"]) == "ok":
 				said[pv.Name] = ""
+				a.keepGiven(ctx, name, pv.Name, reply["settings"])
 			default:
 				said[pv.Name] = "this processor sends no webhooks"
 			}
@@ -423,6 +424,43 @@ func (a *App) ensurePayHooks(ctx context.Context) bool {
 	a.payHooks.said = said
 	a.payHooks.mu.Unlock()
 	return done
+}
+
+// keepGiven stores what a processor gave as its webhook was set up — the
+// secret its calls are signed with — among the listener's settings, sealed
+// as a key an owner typed is, and opens the listener again with it: an
+// owner pastes nothing in. Only that provider's own settings are taken.
+func (a *App) keepGiven(ctx context.Context, name, provider string, given any) {
+	changed := map[string]*string{}
+	keep := func(setting, v string) {
+		if !strings.HasPrefix(setting, provider+"_") || v == "" {
+			return
+		}
+		if err := a.storeSetting(ctx, 0, name, setting, v, true); err != nil {
+			a.log.Warn("what a processor gave for its webhook could not be kept", "listener", name, "provider", provider, "setting", setting, "error", err)
+			return
+		}
+		changed[setting] = &v
+	}
+	switch g := given.(type) {
+	case map[string]string:
+		for k, v := range g {
+			keep(k, v)
+		}
+	case map[string]any:
+		for k, v := range g {
+			keep(k, replyText(v))
+		}
+	}
+	if len(changed) == 0 {
+		return
+	}
+	values, _ := storedSettings(ctx, a.Reg, a.cfg.TokenKey, a.log)
+	if err := a.reopen(ctx, name, withChanges(values[name], changed)); err != nil {
+		a.log.Warn("a payment listener does not open with what its processor gave", "listener", name, "provider", provider, "error", err)
+		return
+	}
+	a.log.Info("a processor's webhook signing secret was kept", "listener", name, "provider", provider)
 }
 
 // payPage is what the payment page shows.
