@@ -604,6 +604,10 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 	if path == "" {
 		path = "/"
 	}
+	if path == healthPath {
+		a.health(w, r)
+		return true
+	}
 	parts := strings.Split(strings.Trim(path, "/"), "/")
 	// Read your writes across the nodes: the browser carries the newest
 	// version it was answered with (the seen cookie), and a node that has not
