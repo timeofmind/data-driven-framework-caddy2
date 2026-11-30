@@ -277,6 +277,7 @@ func (a *App) syncSettings(ctx context.Context) {
 	values, _ := storedSettings(ctx, a.Reg, a.cfg.TokenKey, slog.New(slog.DiscardHandler))
 	a.setCheckoutValues(values[checkoutSettings])
 	a.setAgentValues(values[agentSettings])
+	a.setLookValues(values[lookSettings])
 	a.setActivated(values[activatedSettings])
 	for name, cfg := range a.Reg.Routing.Listeners {
 		if _, ok := a.Reg.Listeners[name].(*listener.Switch); !ok {

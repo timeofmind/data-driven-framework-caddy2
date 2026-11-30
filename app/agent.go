@@ -162,8 +162,12 @@ func (a *App) agent(rq *request) error {
 			return nil
 		}
 	} else {
-		a.syncSettings(rq.ctx()) // what another node saved
 		pg.Message = rq.r.URL.Query().Get("done")
+		// what another node saved — but not on the way back from this node's own
+		// save, which a database that has not caught up yet would undo here
+		if pg.Message == "" {
+			a.syncSettings(rq.ctx())
+		}
 	}
 	a.fillAgent(rq.ctx(), pg)
 	a.site.Render(a.webRequest(rq), "agent", "Sales Agent", pg)

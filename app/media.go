@@ -58,13 +58,16 @@ type adminFile struct {
 // order, after the server's (Services, Media, Admins — the Admins page at
 // adminsAt). Without the file, the app's pages whose path is under /admin/
 // are its sections, in page order, each with its page's level.
-func loadAdminSections(dir string, pages *ux.Site, adminsAt, signinAt, protectAt, dnsAt, checkoutAt, agentAt string) ([]ux.Anchor, error) {
+func loadAdminSections(dir string, pages *ux.Site, adminsAt, signinAt, protectAt, dnsAt, checkoutAt, agentAt, lookAt string) ([]ux.Anchor, error) {
 	out := []ux.Anchor{{Label: "Services", URL: servicesPath, Level: servicesLevel}}
 	if checkoutAt != "" { // the routing names a payment listener
 		out = append(out, ux.Anchor{Label: "Payment Checkout", URL: checkoutAt, Level: servicesLevel})
 	}
 	if agentAt != "" { // a page carries the support window
 		out = append(out, ux.Anchor{Label: "Sales Agent", URL: agentAt, Level: servicesLevel})
+	}
+	if lookAt != "" { // the frame is the framework's: its look is the owner's to turn
+		out = append(out, ux.Anchor{Label: "Look & Feel", URL: lookAt, Level: servicesLevel})
 	}
 	out = append(out, ux.Anchor{Label: "Media", URL: mediaPath}, ux.Anchor{Label: "Admins", URL: adminsAt, Level: adminsLevel})
 	if signinAt != "" { // the routing names a signin listener
@@ -110,7 +113,7 @@ func loadAdminSections(dir string, pages *ux.Site, adminsAt, signinAt, protectAt
 				if !strings.HasPrefix(p.Path, "/admin/") || strings.Contains(p.Path, "{") || p.Shared {
 					continue
 				}
-				if pth := strings.TrimRight(p.Path, "/"); pth == adminsPath || pth == signinPath || pth == protectPath || pth == dnsPath || pth == checkoutPath || pth == agentPath {
+				if pth := strings.TrimRight(p.Path, "/"); pth == adminsPath || pth == signinPath || pth == protectPath || pth == dnsPath || pth == checkoutPath || pth == agentPath || pth == lookPath {
 					continue // the app's own page there is reached by its own links
 				}
 				out = append(out, ux.Anchor{Label: p.LabelText(), URL: strings.TrimRight(p.Path, "/"), Level: p.Level})

@@ -171,6 +171,11 @@ type App struct {
 	// stored settings (syncSettings).
 	settingsMu sync.Mutex
 	// checkout: the Payment Checkout page's own settings (pay.go), as last read.
+	// lookPath is where Look & Feel is ("": the app draws its own frame, which the
+	// style settings do not reach).
+	lookPath string
+	lookMu   sync.Mutex
+	look     *lookState
 	// agentPath is where Sales Agent is ("": the app has no support window).
 	agentPath    string
 	agentMu      sync.Mutex
@@ -428,6 +433,15 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	}
 	// Sales Agent is there when a page carries the support window and the routing
 	// names a language model to answer it.
+	// Look & Feel is there when the frame is the framework's (a declared shell: the
+	// style settings are its <html>'s).
+	lookAt := ""
+	if man.Layout != nil {
+		lookAt = lookPath
+		if p, _ := pages.Match(lookPath); p != nil {
+			lookAt = lookPathTaken // the app's own page there stays the app's
+		}
+	}
 	agentAt := ""
 	if len(agentPages(pages)) > 0 {
 		for _, l := range reg.Routing.Listeners {
@@ -439,7 +453,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 			}
 		}
 	}
-	adminSections, err := loadAdminSections(cfg.AppDir, pages, adminsAt, signinAt, protectAt, dnsAt, checkoutAt, agentAt)
+	adminSections, err := loadAdminSections(cfg.AppDir, pages, adminsAt, signinAt, protectAt, dnsAt, checkoutAt, agentAt, lookAt)
 	if err != nil {
 		cancel()
 		reg.Close()
@@ -448,6 +462,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	a.sections, a.adminsPath, a.signinPath, a.protectPath, a.dnsPath = adminSections, adminsAt, signinAt, protectAt, dnsAt
 	a.checkoutPath = checkoutAt
 	a.agentPath = agentAt
+	a.lookPath = lookAt
 	for _, n := range reg.ClassNames() {
 		if frameworkClass(n) {
 			continue
@@ -487,6 +502,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		Signup: a.auth != nil && man.signupEnabled(), Reset: a.resetEnabled(), Log: cfg.Logger,
 		Upload: a.uploadView, UploadInfo: a.uploadInfo, AdminSections: adminSections, AdminNotices: a.adminNotices, AdminSectionShown: a.adminSectionShown,
 		SupportOn:     a.agentOn,
+		Look:          a.lookOverlay,
 		SolverScript:  cfg.BotDefence,
 		Staging:       stagingBanner(cfg.Staging),
 		StagingLink:   stagingLink(cfg.Staging),
@@ -509,6 +525,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		values, _ := storedSettings(ctx, a.Reg, a.cfg.TokenKey, slog.New(slog.DiscardHandler))
 		a.setCheckoutValues(values[checkoutSettings])
 		a.setAgentValues(values[agentSettings])
+		a.setLookValues(values[lookSettings])
 		a.setActivated(values[activatedSettings])
 	}
 	a.Reg.Compose = a.composeAgent
@@ -629,6 +646,10 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 		a.health(w, r)
 		return true
 	}
+	if path == lookSheetPath {
+		a.lookSheet(w, r)
+		return true
+	}
 	parts := strings.Split(strings.Trim(path, "/"), "/")
 	// Read your writes across the nodes: the browser carries the newest
 	// version it was answered with (the seen cookie), and a node that has not
@@ -677,6 +698,8 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 		a.wrap(rq, a.checkout)
 	case a.agentPath != "" && path == a.agentPath:
 		a.wrap(rq, a.agent)
+	case a.lookPath != "" && path == a.lookPath:
+		a.wrap(rq, a.lookAdmin)
 	case path == mediaPath:
 		a.wrap(rq, a.mediaAdmin)
 	case a.protectPath != "" && path == a.protectPath:
