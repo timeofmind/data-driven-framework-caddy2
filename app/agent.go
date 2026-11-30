@@ -9,7 +9,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/timeofmind/data-driven-framework-go/runtime"
 	"github.com/timeofmind/data-driven-framework-go/ux"
 )
 
@@ -195,12 +194,10 @@ func (a *App) fillAgent(ctx context.Context, pg *agentPage) {
 	for _, n := range a.agentClassNames() {
 		h := a.Reg.MustClass(n)
 		opt := agentClassOption{Name: n, Label: h.Class.EffectiveLabel(), On: ticked[n]}
-		if q, ok := h.Scope(runtime.Query{}, nil); ok {
-			if c, err := h.Count(ctx, q); err == nil {
-				opt.Count = fmt.Sprintf("%d", c)
-				if c > agentRowsPerClass {
-					opt.Capped = agentRowsPerClass
-				}
+		if recs, more, err := a.agentRows(ctx, h); err == nil {
+			opt.Count = fmt.Sprintf("%d", len(recs))
+			if more {
+				opt.Count, opt.Capped = "more than "+opt.Count, agentRowsPerClass
 			}
 		}
 		pg.Classes = append(pg.Classes, opt)

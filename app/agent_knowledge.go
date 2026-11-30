@@ -126,29 +126,38 @@ func agentRecordLine(rec *runtime.Record) string {
 	return "- " + rec.Title() + " — " + strings.Join(parts, "; ")
 }
 
+// agentRows are the rows of a kind the agent is given: the first few, in the
+// order of their key, read as someone not signed in. It is one bounded read by
+// the primary key — never a count, a search or a sort by another field, so
+// asking the agent a question never walks a whole table, however large. more
+// says there are rows beyond those given.
+func (a *App) agentRows(ctx context.Context, h *runtime.Handle) (recs []*runtime.Record, more bool, err error) {
+	q, ok := h.Scope(runtime.Query{Limit: agentRowsPerClass + 1}, nil)
+	if !ok {
+		return nil, false, nil
+	}
+	if recs, err = h.List(ctx, q); err != nil {
+		return nil, false, err
+	}
+	if len(recs) > agentRowsPerClass {
+		return recs[:agentRowsPerClass], true, nil
+	}
+	return recs, false, nil
+}
+
 // agentKnowledge is the records the agent is given, as text ("" when the
 // owner ticked none), with how many of each kind there are.
 func (a *App) agentKnowledge(ctx context.Context) string {
 	var b strings.Builder
 	for _, n := range a.agentChosenClasses() {
 		h := a.Reg.MustClass(n)
-		q, ok := h.Scope(runtime.Query{Limit: agentRowsPerClass}, nil)
-		if !ok {
-			continue
-		}
-		recs, err := h.List(ctx, q)
+		recs, more, err := a.agentRows(ctx, h)
 		if err != nil || len(recs) == 0 {
 			continue
 		}
-		total := len(recs)
-		if cq, ok := h.Scope(runtime.Query{}, nil); ok {
-			if c, err := h.Count(ctx, cq); err == nil {
-				total = c
-			}
-		}
-		head := fmt.Sprintf("\n%s (%d", h.Class.EffectiveLabel(), total)
-		if total > len(recs) {
-			head += fmt.Sprintf("; the first %d are given", len(recs))
+		head := fmt.Sprintf("\n%s (%d", h.Class.EffectiveLabel(), len(recs))
+		if more {
+			head = fmt.Sprintf("\n%s (the first %d; there are more, which you are not given", h.Class.EffectiveLabel(), len(recs))
 		}
 		b.WriteString(head + "):\n")
 		for _, rec := range recs {
