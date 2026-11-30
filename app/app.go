@@ -171,6 +171,10 @@ type App struct {
 	// stored settings (syncSettings).
 	settingsMu sync.Mutex
 	// checkout: the Payment Checkout page's own settings (pay.go), as last read.
+	// agentPath is where Sales Agent is ("": the app has no support window).
+	agentPath    string
+	agentMu      sync.Mutex
+	agentVals    map[string]string
 	checkoutMu   sync.Mutex
 	checkoutVals map[string]string
 	// the services owners activated on Service Configuration (unused.go)
@@ -422,7 +426,20 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 			}
 		}
 	}
-	adminSections, err := loadAdminSections(cfg.AppDir, pages, adminsAt, signinAt, protectAt, dnsAt, checkoutAt)
+	// Sales Agent is there when a page carries the support window and the routing
+	// names a language model to answer it.
+	agentAt := ""
+	if len(agentPages(pages)) > 0 {
+		for _, l := range reg.Routing.Listeners {
+			if l.Type == "llm" {
+				agentAt = agentPath
+				if p, _ := pages.Match(agentPath); p != nil {
+					agentAt = agentPathTaken // the app's own page there stays the app's
+				}
+			}
+		}
+	}
+	adminSections, err := loadAdminSections(cfg.AppDir, pages, adminsAt, signinAt, protectAt, dnsAt, checkoutAt, agentAt)
 	if err != nil {
 		cancel()
 		reg.Close()
@@ -430,6 +447,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	}
 	a.sections, a.adminsPath, a.signinPath, a.protectPath, a.dnsPath = adminSections, adminsAt, signinAt, protectAt, dnsAt
 	a.checkoutPath = checkoutAt
+	a.agentPath = agentAt
 	for _, n := range reg.ClassNames() {
 		if frameworkClass(n) {
 			continue
@@ -468,6 +486,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		Engine: a.engine, Name: man.Name, Tagline: man.Tagline, Nav: man.Nav, ThemeDir: man.ThemeDir(), MobileDir: man.MobileDir(), Layout: man.Layout,
 		Signup: a.auth != nil && man.signupEnabled(), Reset: a.resetEnabled(), Log: cfg.Logger,
 		Upload: a.uploadView, UploadInfo: a.uploadInfo, AdminSections: adminSections, AdminNotices: a.adminNotices, AdminSectionShown: a.adminSectionShown,
+		SupportOn:     a.agentOn,
 		SolverScript:  cfg.BotDefence,
 		Staging:       stagingBanner(cfg.Staging),
 		StagingLink:   stagingLink(cfg.Staging),
@@ -489,6 +508,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	{
 		values, _ := storedSettings(ctx, a.Reg, a.cfg.TokenKey, slog.New(slog.DiscardHandler))
 		a.setCheckoutValues(values[checkoutSettings])
+		a.setAgentValues(values[agentSettings])
 		a.setActivated(values[activatedSettings])
 	}
 	go a.watchSettings()
@@ -654,6 +674,8 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 		a.wrap(rq, a.services)
 	case a.checkoutPath != "" && path == a.checkoutPath:
 		a.wrap(rq, a.checkout)
+	case a.agentPath != "" && path == a.agentPath:
+		a.wrap(rq, a.agent)
 	case path == mediaPath:
 		a.wrap(rq, a.mediaAdmin)
 	case a.protectPath != "" && path == a.protectPath:

@@ -88,6 +88,7 @@ type servicesPage struct {
 	Services         []serviceView
 	Checkout         string // Payment Checkout, where the payment (and shipping) services are
 	CheckoutShipping bool
+	Agent            string       // Sales Agent, where the agent's language model is
 	Unused           []unusedView // the kinds of service the server offers, to activate under a name
 	UnusedOpen       bool         // the list is shown open (a form in it was refused)
 }
@@ -275,6 +276,7 @@ func (a *App) syncSettings(ctx context.Context) {
 	defer a.settingsMu.Unlock()
 	values, _ := storedSettings(ctx, a.Reg, a.cfg.TokenKey, slog.New(slog.DiscardHandler))
 	a.setCheckoutValues(values[checkoutSettings])
+	a.setAgentValues(values[agentSettings])
 	a.setActivated(values[activatedSettings])
 	for name, cfg := range a.Reg.Routing.Listeners {
 		if _, ok := a.Reg.Listeners[name].(*listener.Switch); !ok {
@@ -375,9 +377,16 @@ func (a *App) services(rq *request) error {
 	for _, n := range append(append([]string(nil), pay...), ship...) {
 		held[n] = true
 	}
+	agents := map[string]bool{}
+	if a.agentPath != "" {
+		pg.Agent = a.url(a.agentPath)
+		for _, n := range a.agentListeners() {
+			agents[n] = true
+		}
+	}
 	for _, sv := range a.serviceViews(rq.ctx()) {
-		if len(pay) > 0 && held[sv.Name] {
-			continue // on Payment Checkout
+		if (len(pay) > 0 && held[sv.Name]) || agents[sv.Name] {
+			continue // on Payment Checkout, or Sales Agent
 		}
 		pg.Services = append(pg.Services, sv)
 	}
