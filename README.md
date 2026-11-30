@@ -254,6 +254,11 @@ example.com {
 		database_file  mysql|sqlite <file holding the DSN>
 		admin          <login> [<login>...]           # e.g. emails with full access
 		secure_cookies on|off                         # default on
+		change_log     <dir> [<memory> [<disk>]]      # the change log, and the most it
+		                                              # may hold: in memory, of changes
+		                                              # waiting for a destination (16MB);
+		                                              # on disk (1GB: saves are refused
+		                                              # past it, a warning at a quarter)
 		bot_defence    /siteprotect/hashcash.js       # behind an edge with the hosting's
 		                                              # hashcash: every page asks for its
 		                                              # solver; the Bot Protection page
