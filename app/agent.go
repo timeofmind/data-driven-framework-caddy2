@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/timeofmind/data-driven-framework-go/runtime"
 	"github.com/timeofmind/data-driven-framework-go/ux"
 )
 
@@ -125,7 +126,15 @@ type agentPageOption struct {
 	On                bool
 }
 
+type agentClassOption struct {
+	Name, Label, Count string
+	Capped             int // how many are given, when there are more
+	On                 bool
+}
+
 type agentPage struct {
+	Guidance       string
+	Classes        []agentClassOption
 	Message, Error string
 	NoKey          bool
 	Action         string
@@ -177,6 +186,24 @@ func (a *App) fillAgent(ctx context.Context, pg *agentPage) {
 			label = p.Title
 		}
 		pg.Pages = append(pg.Pages, agentPageOption{Name: p.Name, Label: label, Path: p.Path, On: chosen[p.Name]})
+	}
+	pg.Guidance = a.agentValues()["guidance"]
+	ticked := map[string]bool{}
+	for _, n := range a.agentChosenClasses() {
+		ticked[n] = true
+	}
+	for _, n := range a.agentClassNames() {
+		h := a.Reg.MustClass(n)
+		opt := agentClassOption{Name: n, Label: h.Class.EffectiveLabel(), On: ticked[n]}
+		if q, ok := h.Scope(runtime.Query{}, nil); ok {
+			if c, err := h.Count(ctx, q); err == nil {
+				opt.Count = fmt.Sprintf("%d", c)
+				if c > agentRowsPerClass {
+					opt.Capped = agentRowsPerClass
+				}
+			}
+		}
+		pg.Classes = append(pg.Classes, opt)
 	}
 	held := map[string]bool{}
 	for _, n := range a.agentListeners() {
@@ -234,8 +261,27 @@ func (a *App) saveAgent(rq *request) (string, error) {
 	if len(pages) == len(known) {
 		pages = nil // every page: no limit, so a page added later has it too
 	}
-	next := map[string]string{"enabled": enabled, "pages": strings.Join(pages, ",")}
-	for _, k := range []string{"enabled", "pages"} {
+	guidance := strings.TrimSpace(f.Get("guidance"))
+	if r := []rune(guidance); len(r) > agentGuidanceMax {
+		guidance = string(r[:agentGuidanceMax])
+	}
+	offered := map[string]bool{}
+	for _, n := range a.agentClassNames() {
+		offered[n] = true
+	}
+	var classes []string
+	for _, c := range f["class"] {
+		if offered[c] {
+			classes = append(classes, c)
+		}
+	}
+	sort.Strings(classes)
+	chosen := strings.Join(classes, ",")
+	if chosen == "" {
+		chosen = agentNoClasses // none, chosen: not the default
+	}
+	next := map[string]string{"enabled": enabled, "pages": strings.Join(pages, ","), "guidance": guidance, "classes": chosen}
+	for _, k := range []string{"enabled", "pages", "guidance", "classes"} {
 		if next[k] == "" {
 			if err := a.forgetSetting(rq.ctx(), agentSettings, k); err != nil {
 				return "", err

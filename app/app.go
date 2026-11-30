@@ -511,6 +511,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		a.setAgentValues(values[agentSettings])
 		a.setActivated(values[activatedSettings])
 	}
+	a.Reg.Compose = a.composeAgent
 	go a.watchSettings()
 	if a.auth != nil {
 		go a.forgetOldLinks(a.bg) // a link's address held past its time by a node that stopped
