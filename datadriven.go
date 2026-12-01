@@ -90,7 +90,9 @@ type Handler struct {
 	// preview inside the app builder): the pages' frame-ancestors names them,
 	// the cookies are SameSite=None, Secure and Partitioned whatever
 	// secure_cookies says (a browser sends a framed site no other), and every
-	// page tells its parent where it is. Empty: no page may frame the app.
+	// page tells its parent where it is and answers its asking what is on the
+	// screen, or to click or type: origins trusted with whatever the viewer
+	// can see and do. Empty: no page may frame the app.
 	FramedBy []string `json:"framed_by,omitempty"`
 	// UML serves the app's UML diagrams at this path; UMLAdmins limits
 	// them to admins. <path>/index.json answers them all as Mermaid

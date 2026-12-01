@@ -271,6 +271,9 @@ example.com {
 		                                              # app builder): cookies a frame is sent
 		                                              # (SameSite=None; Secure; Partitioned),
 		                                              # each page tells its parent where it is
+		                                              # and answers its asking what is on the
+		                                              # screen, or to click or type: origins
+		                                              # trusted with all the viewer can do
 		session_ttl    720h
 		uploads        <dir> [25MB]                   # keep originals; per-file limit
 		token_key_file <file>                         # signs form tokens and admin links,

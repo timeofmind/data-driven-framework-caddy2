@@ -101,7 +101,9 @@ type Config struct {
 	// say none; the cookies are set as a browser asks of a framed site
 	// (SameSite=None, Secure and Partitioned: without that it sends none,
 	// so no form passes its CSRF check and no session holds); and every
-	// page tells its parent where it is (the framework's frame.js). Empty:
+	// page tells its parent where it is and answers its asking what is on
+	// the screen, or to click or type (the framework's frame.js): the
+	// origins are trusted with whatever the viewer can see and do. Empty:
 	// no page may frame the app, and its cookies are SameSite=Lax.
 	FramedBy []string
 	// UMLPath serves the app's UML diagrams there ("" = not served);
@@ -514,7 +516,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		Look:          a.lookOverlay,
 		SolverScript:  cfg.BotDefence,
 		Staging:       stagingBanner(cfg.Staging),
-		Framed:        len(cfg.FramedBy) > 0,
+		FramedBy:      cfg.FramedBy,
 		StagingLink:   stagingLink(cfg.Staging),
 		MemberImages:  func(rq *webux.Request) bool { return a.memberImages(rq.Viewer) },
 		MemberLibrary: func(rq *webux.Request) bool { return a.memberLibrary(rq.R.Context(), rq.Viewer) },
