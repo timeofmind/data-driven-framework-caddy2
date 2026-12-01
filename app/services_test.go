@@ -313,6 +313,12 @@ func TestAdminLink(t *testing.T) {
 	if code, _, _ := b2.get("/admin/services"); code != http.StatusOK {
 		t.Fatalf("signed in by the link: %d", code)
 	}
+	// The link may say where to land: a path of this app, nothing else.
+	for next, want := range map[string]string{"/admin/admins?x=1": "/admin/admins?x=1", "https://evil.example/": "/admin/services", "//evil.example": "/admin/services"} {
+		if code, _, h := newBrowser(t, srv).get(path + "&next=" + url.QueryEscape(next)); code != http.StatusSeeOther || h.Get("Location") != want {
+			t.Errorf("next=%s: %d %s, want %s", next, code, h.Get("Location"), want)
+		}
+	}
 	// Refused: another key, a login that is not an admin, no token.
 	b3 := newBrowser(t, srv)
 	if code, _, _ := b3.get(strings.TrimPrefix(AdminLink([]byte("other"), "admin@example.com", srv.URL, 0), srv.URL)); code != http.StatusForbidden {
@@ -637,5 +643,49 @@ func TestUnusedServices(t *testing.T) {
 	}
 	if _, still := a2.activatedServices()["logs"]; still {
 		t.Error("named by the routing, it is the routing's own")
+	}
+}
+
+// An app shown in another site's frame (framed_by): its pages let those
+// origins frame them, and its cookies are ones a browser sends a frame.
+func TestFramedBy(t *testing.T) {
+	if os.Getenv("DDF_TEST_MYSQL_DSN") != "" {
+		t.Skip("the routed fixture is SQLite")
+	}
+	dir := servicesFixture(t, true)
+	cfg := Config{AppDir: dir, Driver: "sqlite", DSN: filepath.Join(dir, "club.db"), Admins: []string{"admin@example.com"},
+		TokenKey: []byte("0123456789abcdef0123456789abcdef"), FramedBy: []string{"https://*.builder.example", "https://builder.example"},
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	a, err := New(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(a)
+	t.Cleanup(func() { srv.Close(); a.Close() })
+	res, err := http.Get(srv.URL + "/login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if got := res.Header.Get("Content-Security-Policy"); !strings.Contains(got, "frame-ancestors https://*.builder.example https://builder.example;") {
+		t.Errorf("policy: %s", got)
+	}
+	if got := res.Header.Get("X-Frame-Options"); got != "" {
+		t.Errorf("X-Frame-Options: %s", got)
+	}
+	if !strings.Contains(string(body), "/_dd/frame.") {
+		t.Error("the page lacks frame.js")
+	}
+	var csrf string
+	for _, c := range res.Header.Values("Set-Cookie") {
+		if strings.HasPrefix(c, csrfCookie+"=") {
+			csrf = c
+		}
+	}
+	for _, want := range []string{"SameSite=None", "Secure", "Partitioned"} {
+		if !strings.Contains(csrf, want) {
+			t.Errorf("the CSRF cookie lacks %s: %s", want, csrf)
+		}
 	}
 }

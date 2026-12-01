@@ -86,6 +86,12 @@ type Handler struct {
 	// and every page shows a banner saying so. Its value is the live site's
 	// address, the banner's link ("on": none).
 	Staging string `json:"staging,omitempty"`
+	// FramedBy are the origins whose pages may show the app in a frame (a
+	// preview inside the app builder): the pages' frame-ancestors names them,
+	// the cookies are SameSite=None, Secure and Partitioned whatever
+	// secure_cookies says (a browser sends a framed site no other), and every
+	// page tells its parent where it is. Empty: no page may frame the app.
+	FramedBy []string `json:"framed_by,omitempty"`
 	// UML serves the app's UML diagrams at this path; UMLAdmins limits
 	// them to admins. <path>/index.json answers them all as Mermaid
 	// text in one document, for a tool that draws them itself.
@@ -142,6 +148,7 @@ func (h *Handler) Provision(ctx caddy.Context) error {
 		BasePath:       h.BasePath,
 		Admins:         h.Admins,
 		SecureCookies:  h.SecureCookies == nil || *h.SecureCookies,
+		FramedBy:       h.FramedBy,
 		SessionTTL:     time.Duration(h.SessionTTL),
 		UploadDir:      h.UploadDir,
 		MaxUploadBytes: h.MaxUploadBytes,
@@ -340,6 +347,17 @@ func (h *Handler) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {
 			if h.Staging != "on" && !strings.HasPrefix(h.Staging, "https://") && !strings.HasPrefix(h.Staging, "http://") {
 				return d.Errf("staging: the live site's address (https://example.org), or on")
 			}
+		case "framed_by":
+			args := d.RemainingArgs()
+			if len(args) == 0 {
+				return d.Errf("framed_by: the origins whose pages may show the app in a frame (https://example.org, https://*.example.org)")
+			}
+			for _, o := range args {
+				if strings.ContainsAny(o, "\"';, ") || !(strings.HasPrefix(o, "https://") || strings.HasPrefix(o, "http://")) {
+					return d.Errf("framed_by: %q is not an origin (https://host or https://*.host)", o)
+				}
+			}
+			h.FramedBy = append(h.FramedBy, args...)
 		case "view":
 			if !d.NextArg() {
 				return d.ArgErr()

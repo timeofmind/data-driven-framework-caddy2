@@ -283,8 +283,8 @@ type signinPending struct {
 }
 
 func (a *App) setSigninCookie(rq *request, value string, age int) {
-	http.SetCookie(rq.w, &http.Cookie{Name: signinCookie, Value: value, Path: a.cookiePath(), HttpOnly: true,
-		Secure: a.cfg.SecureCookies, SameSite: http.SameSiteLaxMode, MaxAge: age})
+	http.SetCookie(rq.w, a.cookie(&http.Cookie{Name: signinCookie, Value: value, Path: a.cookiePath(), HttpOnly: true,
+		Secure: a.cfg.SecureCookies, SameSite: http.SameSiteLaxMode, MaxAge: age}))
 }
 
 // signinJoin marks the cookie of a sign-in waiting for the account's password.

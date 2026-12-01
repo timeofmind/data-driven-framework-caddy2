@@ -44,3 +44,19 @@ func TestCaddyfileChangeLog(t *testing.T) {
 		t.Error("a size that is not one is refused")
 	}
 }
+
+// framed_by names the origins whose pages may show the app in a frame.
+func TestCaddyfileFramedBy(t *testing.T) {
+	h := &Handler{}
+	if err := h.UnmarshalCaddyfile(caddyfile.NewTestDispenser("datadriven {\n app /srv/a\n framed_by https://*.example.org https://example.org\n}")); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.FramedBy) != 2 || h.FramedBy[0] != "https://*.example.org" || h.FramedBy[1] != "https://example.org" {
+		t.Errorf("framed_by: %v", h.FramedBy)
+	}
+	for _, bad := range []string{"framed_by", "framed_by example.org", "framed_by \"https://a.example; script-src *\""} {
+		if err := (&Handler{}).UnmarshalCaddyfile(caddyfile.NewTestDispenser("datadriven {\n app /srv/a\n " + bad + "\n}")); err == nil {
+			t.Errorf("%s: taken", bad)
+		}
+	}
+}

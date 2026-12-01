@@ -266,6 +266,11 @@ example.com {
 		                                              # of the live data): mail, DNS and the
 		                                              # app builder held, payments in test
 		                                              # mode, a banner linking the live site
+		framed_by      https://*.example.org          # the origins whose pages may show
+		                                              # the app in a frame (a preview in the
+		                                              # app builder): cookies a frame is sent
+		                                              # (SameSite=None; Secure; Partitioned),
+		                                              # each page tells its parent where it is
 		session_ttl    720h
 		uploads        <dir> [25MB]                   # keep originals; per-file limit
 		token_key_file <file>                         # signs form tokens and admin links,

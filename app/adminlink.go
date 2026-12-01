@@ -19,6 +19,10 @@ import (
 // and reach the admin backend. The link is checked on any node (the token
 // key is shared) and is good until it expires; it is not single-use.
 //
+// The link may say where to land: &next=/some/page, a path of this app (as
+// /login?next= takes: anything else is ignored), instead of the admin
+// backend — for whoever shows the app as its admin sees it, one page at a time.
+//
 // The Admins page mints the same link for someone it invites (admins.go):
 // a login with no account yet. That link only leads to sign-up — it signs
 // nobody in — and stops working once the invitation is taken up.
@@ -55,6 +59,7 @@ func (a *App) adminLink(rq *request) error {
 	if a.auth == nil {
 		return errStatus(http.StatusNotFound, "This app has no accounts.")
 	}
+	next := safeNext(rq.r.URL.Query().Get("next"), a.cfg.BasePath)
 	owner := a.admins[login]
 	if !owner && a.invited(rq.ctx(), login) == nil {
 		return errStatus(http.StatusForbidden, "This link names a login that is not an admin of this app, or its invitation was taken up or withdrawn.")
@@ -71,10 +76,16 @@ func (a *App) adminLink(rq *request) error {
 			return err
 		}
 		a.log.Info("admin link used", "login", login, "id", rec.ID())
-		http.Redirect(rq.w, rq.r, a.url(servicesPath), http.StatusSeeOther)
+		if next == "" {
+			next = a.url(servicesPath)
+		}
+		http.Redirect(rq.w, rq.r, next, http.StatusSeeOther)
 		return nil
 	case errors.Is(err, runtime.ErrNotFound):
-		q := url.Values{au.Login: {login}, "_admin": {rq.r.URL.Query().Get("token")}, "next": {servicesPath}}
+		if next == "" {
+			next = servicesPath
+		}
+		q := url.Values{au.Login: {login}, "_admin": {rq.r.URL.Query().Get("token")}, "next": {next}}
 		http.Redirect(rq.w, rq.r, a.url("/signup")+"?"+q.Encode(), http.StatusSeeOther)
 		return nil
 	default:

@@ -95,6 +95,15 @@ type Config struct {
 	// listener.Staging says, no DNS kept, a banner on every page. The live
 	// site's address, the banner's link, or "on".
 	Staging string
+	// FramedBy are the origins whose pages may show the app in a frame
+	// (framed_by: https://*.example.com, https://example.com — a preview
+	// inside the app builder). The pages' policy names them where it would
+	// say none; the cookies are set as a browser asks of a framed site
+	// (SameSite=None, Secure and Partitioned: without that it sends none,
+	// so no form passes its CSRF check and no session holds); and every
+	// page tells its parent where it is (the framework's frame.js). Empty:
+	// no page may frame the app, and its cookies are SameSite=Lax.
+	FramedBy []string
 	// UMLPath serves the app's UML diagrams there ("" = not served);
 	// UMLAdmins limits them to admins.
 	UMLPath   string
@@ -505,6 +514,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		Look:          a.lookOverlay,
 		SolverScript:  cfg.BotDefence,
 		Staging:       stagingBanner(cfg.Staging),
+		Framed:        len(cfg.FramedBy) > 0,
 		StagingLink:   stagingLink(cfg.Staging),
 		MemberImages:  func(rq *webux.Request) bool { return a.memberImages(rq.Viewer) },
 		MemberLibrary: func(rq *webux.Request) bool { return a.memberLibrary(rq.R.Context(), rq.Viewer) },
@@ -669,7 +679,9 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 	h := w.Header()
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "same-origin")
-	h.Set("X-Frame-Options", "DENY")
+	if len(a.cfg.FramedBy) == 0 {
+		h.Set("X-Frame-Options", "DENY")
+	}
 	h.Set("Content-Security-Policy", a.csp())
 
 	feedPage, _ := a.Pages.FeedCalendar()
@@ -786,8 +798,8 @@ func (s *seenWriter) stamp() {
 	}
 	s.done = true
 	if v := s.app.Reg.View.AppliedVersion(); v > 0 {
-		http.SetCookie(s.ResponseWriter, &http.Cookie{Name: seenCookie, Value: strconv.FormatInt(v, 10), Path: s.app.cookiePath(),
-			HttpOnly: true, Secure: s.app.cfg.SecureCookies, SameSite: http.SameSiteLaxMode, MaxAge: 86400})
+		http.SetCookie(s.ResponseWriter, s.app.cookie(&http.Cookie{Name: seenCookie, Value: strconv.FormatInt(v, 10), Path: s.app.cookiePath(),
+			HttpOnly: true, Secure: s.app.cfg.SecureCookies, SameSite: http.SameSiteLaxMode, MaxAge: 86400}))
 	}
 }
 
@@ -920,8 +932,8 @@ func (a *App) startSession(rq *request, principalID int64, rotate bool) error {
 	if err != nil {
 		return err
 	}
-	http.SetCookie(rq.w, &http.Cookie{Name: sessionCookie, Value: tok, Path: a.cookiePath(), HttpOnly: true,
-		Secure: a.cfg.SecureCookies, SameSite: http.SameSiteLaxMode, MaxAge: int(a.cfg.SessionTTL.Seconds())})
+	http.SetCookie(rq.w, a.cookie(&http.Cookie{Name: sessionCookie, Value: tok, Path: a.cookiePath(), HttpOnly: true,
+		Secure: a.cfg.SecureCookies, SameSite: http.SameSiteLaxMode, MaxAge: int(a.cfg.SessionTTL.Seconds())}))
 	if rotate {
 		rq.csrf = randomToken()
 		a.setCSRFCookie(rq)
@@ -940,8 +952,8 @@ func (a *App) endSession(rq *request) {
 }
 
 func (a *App) clearSession(w http.ResponseWriter) {
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: a.cookiePath(), HttpOnly: true,
-		Secure: a.cfg.SecureCookies, SameSite: http.SameSiteLaxMode, MaxAge: -1})
+	http.SetCookie(w, a.cookie(&http.Cookie{Name: sessionCookie, Value: "", Path: a.cookiePath(), HttpOnly: true,
+		Secure: a.cfg.SecureCookies, SameSite: http.SameSiteLaxMode, MaxAge: -1}))
 }
 
 func (a *App) endAllSessions(ctx context.Context, principalID int64) {
@@ -1009,8 +1021,18 @@ func (a *App) ensureCSRF(rq *request) {
 }
 
 func (a *App) setCSRFCookie(rq *request) {
-	http.SetCookie(rq.w, &http.Cookie{Name: csrfCookie, Value: rq.csrf, Path: a.cookiePath(), HttpOnly: true,
-		Secure: a.cfg.SecureCookies, SameSite: http.SameSiteLaxMode})
+	http.SetCookie(rq.w, a.cookie(&http.Cookie{Name: csrfCookie, Value: rq.csrf, Path: a.cookiePath(), HttpOnly: true,
+		Secure: a.cfg.SecureCookies, SameSite: http.SameSiteLaxMode}))
+}
+
+// cookie is c as the app sets it: as it is, or, for an app shown in another
+// site's frame (FramedBy), as a browser asks of a framed site — SameSite=None,
+// Secure whatever secure_cookies says, and Partitioned.
+func (a *App) cookie(c *http.Cookie) *http.Cookie {
+	if len(a.cfg.FramedBy) > 0 {
+		return webux.FramedCookie(c)
+	}
+	return c
 }
 
 func (a *App) checkCSRF(rq *request, submitted string) bool {
@@ -1095,8 +1117,15 @@ const amazonPayHosts = "https://static-na.payments-amazon.com https://static-eu.
 // pictures also from its media library (MediaPublic) and its image_hosts —
 // and, while Amazon Pay is a processor in use at the payment listener, live
 // and open (ticked and given its keys on Payment Checkout), Amazon Pay's
-// hosts for its button.
+// hosts for its button. No page may frame the app's, but those of FramedBy.
 func (a *App) csp() string {
+	if len(a.cfg.FramedBy) == 0 {
+		return a.cspAlone()
+	}
+	return strings.Replace(a.cspAlone(), "frame-ancestors 'none'", "frame-ancestors "+strings.Join(a.cfg.FramedBy, " "), 1)
+}
+
+func (a *App) cspAlone() string {
 	img := "img-src 'self' data:"
 	if o := origin(a.cfg.MediaPublic); o != "" {
 		img += " " + o
