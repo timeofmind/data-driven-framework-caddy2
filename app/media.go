@@ -56,9 +56,9 @@ type adminFile struct {
 
 // loadAdminSections reads <dir>/admin.yaml: the app's own sections, in
 // order, after the server's (Services, Media, Admins — the Admins page at
-// adminsAt). Without the file, the app's pages whose path is under /admin/
+// adminsAt — and the Data Manager, which the menu has under Advanced). Without the file, the app's pages whose path is under /admin/
 // are its sections, in page order, each with its page's level.
-func loadAdminSections(dir string, pages *ux.Site, adminsAt, signinAt, protectAt, dnsAt, checkoutAt, agentAt, lookAt string) ([]ux.Anchor, error) {
+func loadAdminSections(dir string, pages *ux.Site, adminsAt, signinAt, protectAt, dnsAt, checkoutAt, agentAt, lookAt, dataAt string) ([]ux.Anchor, error) {
 	out := []ux.Anchor{{Label: "Services", URL: servicesPath, Level: servicesLevel}}
 	if checkoutAt != "" { // the routing names a payment listener
 		out = append(out, ux.Anchor{Label: "Payment Checkout", URL: checkoutAt, Level: servicesLevel})
@@ -78,6 +78,9 @@ func loadAdminSections(dir string, pages *ux.Site, adminsAt, signinAt, protectAt
 	}
 	if dnsAt != "" { // the routing names a zone the server keeps
 		out = append(out, ux.Anchor{Label: "DNS", URL: dnsAt, Level: servicesLevel})
+	}
+	if dataAt != "" { // under Advanced in the menu (adminNav)
+		out = append(out, ux.Anchor{Label: "Data Manager", URL: dataAt, Level: dataLevel})
 	}
 	own := len(out)
 	b, err := os.ReadFile(filepath.Join(dir, "admin.yaml"))
@@ -113,7 +116,7 @@ func loadAdminSections(dir string, pages *ux.Site, adminsAt, signinAt, protectAt
 				if !strings.HasPrefix(p.Path, "/admin/") || strings.Contains(p.Path, "{") || p.Shared {
 					continue
 				}
-				if pth := strings.TrimRight(p.Path, "/"); pth == adminsPath || pth == signinPath || pth == protectPath || pth == dnsPath || pth == checkoutPath || pth == agentPath || pth == lookPath {
+				if pth := strings.TrimRight(p.Path, "/"); pth == adminsPath || pth == signinPath || pth == protectPath || pth == dnsPath || pth == checkoutPath || pth == agentPath || pth == lookPath || pth == dataPath {
 					continue // the app's own page there is reached by its own links
 				}
 				out = append(out, ux.Anchor{Label: p.LabelText(), URL: strings.TrimRight(p.Path, "/"), Level: p.Level})

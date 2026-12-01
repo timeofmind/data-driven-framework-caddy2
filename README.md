@@ -60,6 +60,16 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
   for it while it waited is delivered. A destination without all its settings no longer
   keeps the app from starting: it waits, parking what flows to it. See the framework's
   `docs/service-configuration.md`.
+- **Data Manager** (`/admin/data`, under **Advanced** in the admin navigation): every
+  record type of the app's model with its fields (label, type, length, what the model
+  says of each); a field whose values are unique opens a search, the value is looked up
+  in the node's unique index, and the record that holds it is a form — or "Nothing
+  found". A save is checked and routed like any other and sets only what was changed.
+  The framework's own classes are not listed. It reaches every record whoever owns it,
+  so it is the owners' alone unless `admin.yaml` gives `/admin/data` another level; an
+  app with a page of its own at that path keeps it (the server's is at `/admin/_data`).
+  The page is the framework's (`web-ux` `Site.DataManager`; docs/interface-model.md
+  "Advanced, and the Data Manager").
 - **Bot Protection** (`/admin/bot-protection`, with `bot_defence`): an app behind an
   edge whose bot defence (the hosting's hashcash, `wp_siteprotect`) challenges every
   write — POST, PUT, PATCH, DELETE — from a visitor it hasn't verified, and asks for a
@@ -128,7 +138,7 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
   processor is told the address when its card is ticked and saved.
 - **The admin area** is the same in every app and styled by its theme: Service
   Configuration, **Media** (`/admin/media`) and **Admins** (`/admin/admins`) are the
-  server's three sections (with **Sign-in**, **Bot Protection** and **DNS** when the app has them), and the app names its own in `admin.yaml` beside `app.yaml`
+  server's three sections (with **Sign-in**, **Bot Protection** and **DNS** when the app has them, and **Advanced → Data Manager** at the end of the menu), and the app names its own in `admin.yaml` beside `app.yaml`
   (`sections: [{label, path, level}]`; without it, the app's pages under `/admin/`).
   **Admins** keeps the app's admins and their authority: the `admins` of the server's
   configuration are the owners (level 0, not changed in the app); others are added on

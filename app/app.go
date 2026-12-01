@@ -185,6 +185,8 @@ type App struct {
 	// lookPath is where Look & Feel is ("": the app draws its own frame, which the
 	// style settings do not reach).
 	lookPath string
+	// dataPath is where the Data Manager is.
+	dataPath string
 	lookMu   sync.Mutex
 	look     *lookState
 	// agentPath is where Sales Agent is ("": the app has no support window).
@@ -464,7 +466,12 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 			}
 		}
 	}
-	adminSections, err := loadAdminSections(cfg.AppDir, pages, adminsAt, signinAt, protectAt, dnsAt, checkoutAt, agentAt, lookAt)
+	// The Data Manager is in every app's admin area, under Advanced.
+	dataAt := dataPath
+	if p, _ := pages.Match(dataPath); p != nil {
+		dataAt = dataPathTaken // the app's own page there stays the app's
+	}
+	adminSections, err := loadAdminSections(cfg.AppDir, pages, adminsAt, signinAt, protectAt, dnsAt, checkoutAt, agentAt, lookAt, dataAt)
 	if err != nil {
 		cancel()
 		reg.Close()
@@ -474,6 +481,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	a.checkoutPath = checkoutAt
 	a.agentPath = agentAt
 	a.lookPath = lookAt
+	a.dataPath = dataAt
 	for _, n := range reg.ClassNames() {
 		if frameworkClass(n) {
 			continue
@@ -511,7 +519,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	a.site, err = webux.New(webux.Options{
 		Engine: a.engine, Name: man.Name, Tagline: man.Tagline, Nav: man.Nav, ThemeDir: man.ThemeDir(), MobileDir: man.MobileDir(), Layout: man.Layout,
 		Signup: a.auth != nil && man.signupEnabled(), Reset: a.resetEnabled(), Log: cfg.Logger,
-		Upload: a.uploadView, UploadInfo: a.uploadInfo, AdminSections: adminSections, AdminNotices: a.adminNotices, AdminSectionShown: a.adminSectionShown,
+		Upload: a.uploadView, UploadInfo: a.uploadInfo, AdminSections: adminNav(adminSections, dataAt), AdminNotices: a.adminNotices, AdminSectionShown: a.adminSectionShown,
 		SupportOn:     a.agentOn,
 		Look:          a.lookOverlay,
 		SolverScript:  cfg.BotDefence,
@@ -714,6 +722,8 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 		a.wrap(rq, a.agent)
 	case a.lookPath != "" && path == a.lookPath:
 		a.wrap(rq, a.lookAdmin)
+	case path == a.dataPath:
+		a.wrap(rq, a.dataAdmin)
 	case path == mediaPath:
 		a.wrap(rq, a.mediaAdmin)
 	case a.protectPath != "" && path == a.protectPath:
