@@ -56,7 +56,8 @@ type adminFile struct {
 
 // loadAdminSections reads <dir>/admin.yaml: the app's own sections, in
 // order, after the server's (Services, Media, Admins — the Admins page at
-// adminsAt — and the Data Manager, which the menu has under Advanced). Without the file, the app's pages whose path is under /admin/
+// adminsAt — and the Data Manager; the menu has Services, as Service
+// Configuration, and the Data Manager under Advanced: adminNav). Without the file, the app's pages whose path is under /admin/
 // are its sections, in page order, each with its page's level.
 func loadAdminSections(dir string, pages *ux.Site, adminsAt, signinAt, protectAt, dnsAt, checkoutAt, agentAt, lookAt, dataAt string) ([]ux.Anchor, error) {
 	out := []ux.Anchor{{Label: "Services", URL: servicesPath, Level: servicesLevel}}

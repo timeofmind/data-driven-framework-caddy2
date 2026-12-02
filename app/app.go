@@ -12,6 +12,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"database/sql/driver"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -274,33 +275,35 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	// What a destination's messages are made from is the framework's: the
 	// app's directory (its templates) and its public address (.base_url).
 	reg.Dir, reg.BaseURL = cfg.AppDir, cfg.BaseURL
+	// A node starts whether or not its database can be reached: the tables
+	// of a store that does not answer are checked when it does (awaitStores),
+	// and until then it is away, as it is when it stops answering later —
+	// saves are in memory and on this node's disk, and reads that need it say so.
+	var waiting []string
 	for name, l := range reg.Listeners {
 		if !l.Caps().Schema {
 			continue
 		}
-		res, err := l.Prepare(ctx, m, reg.PrepareOptions(name)) // the classes it holds, and of each the slots its route subscribes it to
-		if err != nil {
-			reg.Close()
-			return nil, fmt.Errorf("datadriven: schema (%s): %w", name, err)
-		}
-		for _, t := range res.Created {
-			cfg.Logger.Info("created table", "listener", name, "table", t)
-		}
-		for _, c := range res.Added {
-			cfg.Logger.Info("added column", "listener", name, "column", c)
-		}
-		for _, p := range res.Pending {
-			cfg.Logger.Warn("schema difference needs a manual migration", "listener", name, "detail", p)
+		if err := prepareStore(ctx, reg, m, name, l, cfg.Logger); err != nil {
+			if !unreachable(err) {
+				reg.Close()
+				return nil, fmt.Errorf("datadriven: schema (%s): %w", name, err)
+			}
+			cfg.Logger.Warn("a store cannot be reached as this node starts; it starts without it, and the store's tables are checked when it answers", "listener", name, "error", err)
+			reg.AwaitStore(name)
+			waiting = append(waiting, name)
 		}
 	}
 	for _, slot := range reg.Unheld() {
 		cfg.Logger.Info("a slot no store is subscribed to: it is kept in memory only, and is empty once its record is read again from its source", "slot", slot)
 	}
-	if added, err := reg.EnsureVersions(ctx); err != nil {
-		reg.Close()
-		return nil, fmt.Errorf("datadriven: versions: %w", err)
-	} else if len(added) > 0 {
-		cfg.Logger.Info("added record versions", "tables", added)
+	if len(waiting) == 0 {
+		if added, err := reg.EnsureVersions(ctx); err != nil {
+			reg.Close()
+			return nil, fmt.Errorf("datadriven: versions: %w", err)
+		} else if len(added) > 0 {
+			cfg.Logger.Info("added record versions", "tables", added)
+		}
 	}
 	// The settings admins stored on the Service Configuration page: the
 	// destinations that have some are opened again with them.
@@ -309,6 +312,9 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		reg.EnableView()
 	}
 	bg, cancel := context.WithCancel(context.Background())
+	if len(waiting) > 0 {
+		go awaitStores(bg, reg, m, waiting, cfg.Logger)
+	}
 	if cfg.LogDir != "" {
 		disk := cfg.LogDisk
 		if disk <= 0 {
@@ -634,6 +640,78 @@ func openRegistry(m *model.Model, man *Manifest, cfg Config) (*runtime.Registry,
 	return runtime.OpenRoutedWith(m, rt, runtime.OpenOptions{Unconfigured: true, Logger: cfg.Logger, Dir: cfg.AppDir})
 }
 
+// prepareStore has a store make its tables and columns what the model and
+// the routing say it holds.
+func prepareStore(ctx context.Context, reg *runtime.Registry, m *model.Model, name string, l listener.Listener, log *slog.Logger) error {
+	res, err := l.Prepare(ctx, m, reg.PrepareOptions(name)) // the classes it holds, and of each the slots its route subscribes it to
+	if err != nil {
+		return err
+	}
+	for _, t := range res.Created {
+		log.Info("created table", "listener", name, "table", t)
+	}
+	for _, c := range res.Added {
+		log.Info("added column", "listener", name, "column", c)
+	}
+	for _, p := range res.Pending {
+		log.Warn("schema difference needs a manual migration", "listener", name, "detail", p)
+	}
+	return nil
+}
+
+// unreachable reports whether an error is of a store that does not answer
+// (not there, not listening, too slow), as against one that answers and
+// refuses: the first is waited for, the second is a mistake to be told of.
+func unreachable(err error) bool {
+	var ne net.Error
+	if errors.As(err, &ne) || errors.Is(err, driver.ErrBadConn) || errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	for _, part := range []string{"connection refused", "no such host", "i/o timeout", "invalid connection", "connection reset", "broken pipe", "no route to host", "network is unreachable", "unexpected eof", "bad connection", "no such file or directory"} {
+		if strings.Contains(msg, part) {
+			return true
+		}
+	}
+	return false
+}
+
+// awaitStores checks, when each answers, the tables of the stores that
+// could not be reached as the node started, and then has them handed what
+// has waited for them.
+func awaitStores(ctx context.Context, reg *runtime.Registry, m *model.Model, names []string, log *slog.Logger) {
+	left := append([]string(nil), names...)
+	for len(left) > 0 {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(2 * time.Second):
+		}
+		var still []string
+		for _, name := range left {
+			if err := prepareStore(ctx, reg, m, name, reg.Listeners[name], log); err != nil {
+				still = append(still, name)
+				continue
+			}
+			log.Info("a store that could not be reached as this node started answers; its tables are checked", "listener", name)
+		}
+		if len(still) == 0 {
+			// every store is there: the versions the source keeps, then they are handed what waits
+			if added, err := reg.EnsureVersions(ctx); err != nil {
+				still = names
+			} else {
+				if len(added) > 0 {
+					log.Info("added record versions", "tables", added)
+				}
+				for _, name := range names {
+					reg.StoreReady(name)
+				}
+			}
+		}
+		left = still
+	}
+}
+
 // Close stops the delivery loops and releases the listeners and the log.
 func (a *App) Close() error {
 	a.cancel()
@@ -840,6 +918,9 @@ type request struct {
 	session string // the session's hash, for fetch tokens
 	handle  *runtime.Handle
 	id      int64
+	// read, held: the version a client says it read (If-Match), and the
+	// version the record is held at; 0 when the client said none.
+	read, held int64
 }
 
 func (rq *request) ctx() context.Context { return rq.r.Context() }

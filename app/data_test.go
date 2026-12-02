@@ -43,16 +43,18 @@ func TestDataManager(t *testing.T) {
 	}
 	code, body, _ := owner.get(dataPath)
 	if code != http.StatusOK || !strings.Contains(body, "<h1>Data Manager</h1>") || !strings.Contains(body, `id="type-Member"`) || !strings.Contains(body, `id="type-Route"`) ||
-		!strings.Contains(body, `<summary>Advanced</summary><div class="admin-sub-menu"><a href="/admin/data" class="active">Data Manager</a></div>`) ||
+		!strings.Contains(body, `<summary>Advanced</summary><div class="admin-sub-menu"><a href="/admin/services">Service Configuration</a><a href="/admin/data" class="active">Data Manager</a></div>`) ||
 		!strings.Contains(body, `title="Find a Member by email">email</button>`) {
 		t.Fatalf("the page: %d\n%s", code, body)
 	}
 	if strings.Contains(body, "Framework") || strings.Contains(body, "dd_sessions") {
 		t.Fatalf("the framework's own classes are listed:\n%s", body)
 	}
-	// the menu is on the other admin pages, Advanced after everything else
-	if _, body, _ := owner.get(servicesPath); !strings.Contains(body, `<details class="admin-sub"><summary>Advanced</summary>`) || strings.Index(body, ">Admins</a>") > strings.Index(body, "<summary>Advanced") {
-		t.Fatalf("the menu on Services:\n%s", body)
+	// the menu is on the other admin pages, Advanced after everything else,
+	// Service Configuration in it and no longer beside it
+	if _, body, _ := owner.get(servicesPath); !strings.Contains(body, `<summary>Advanced</summary><div class="admin-sub-menu"><a href="/admin/services" class="active">Service Configuration</a><a href="/admin/data">Data Manager</a></div>`) ||
+		strings.Index(body, ">Admins</a>") > strings.Index(body, "<summary>Advanced") || strings.Contains(body, ">Services</a>") {
+		t.Fatalf("the menu on Service Configuration:\n%s", body)
 	}
 
 	// found by its unique value, in whatever case of letters; nothing found
@@ -95,9 +97,9 @@ func TestDataManager(t *testing.T) {
 	}
 }
 
-// adminNav puts the Data Manager under Advanced, at the end — after the
-// app's own sections — and leaves the rest as it was; admin.yaml sets the
-// Data Manager's level by its path.
+// adminNav puts Service Configuration and the Data Manager under Advanced,
+// at the end — after the app's own sections — and leaves the rest as it
+// was; admin.yaml sets the Data Manager's level by its path.
 func TestAdminNav(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "admin.yaml"), []byte("sections:\n  - {label: Orders, path: /admin/orders}\n  - {path: /admin/data, level: 3}\n"), 0o644)
@@ -106,15 +108,17 @@ func TestAdminNav(t *testing.T) {
 		t.Fatal(err)
 	}
 	nav := adminNav(sections, dataPath)
-	if len(nav) != len(sections) || nav[len(nav)-2].Label != "Orders" {
+	if len(nav) != len(sections)-1 || nav[len(nav)-2].Label != "Orders" {
 		t.Fatalf("the navigation: %+v", nav)
 	}
 	adv := nav[len(nav)-1]
-	if adv.Label != "Advanced" || adv.URL != dataPath || len(adv.Sub) != 1 || adv.Sub[0].Label != "Data Manager" || adv.Sub[0].URL != dataPath || adv.Sub[0].Level != 3 {
+	if adv.Label != "Advanced" || adv.URL != servicesPath || len(adv.Sub) != 2 ||
+		adv.Sub[0].Label != "Service Configuration" || adv.Sub[0].URL != servicesPath || adv.Sub[0].Level != servicesLevel ||
+		adv.Sub[1].Label != "Data Manager" || adv.Sub[1].URL != dataPath || adv.Sub[1].Level != 3 {
 		t.Fatalf("Advanced: %+v", adv)
 	}
 	for _, n := range nav[:len(nav)-1] {
-		if n.URL == dataPath || len(n.Sub) > 0 {
+		if n.URL == dataPath || n.URL == servicesPath || len(n.Sub) > 0 {
 			t.Fatalf("the Data Manager beside the menu: %+v", nav)
 		}
 	}

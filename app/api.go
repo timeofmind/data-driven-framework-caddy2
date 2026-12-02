@@ -180,6 +180,7 @@ func (a *App) apiRoute(rq *request, parts []string) error {
 			// by someone else is a conflict.
 			if im := strings.Trim(rq.r.Header.Get("If-Match"), "\" "); im != "" {
 				if v, err := strconv.ParseInt(im, 10, 64); err == nil {
+					rq.read, rq.held = v, rec.Version
 					rec.Version = v
 				}
 			}
@@ -380,6 +381,27 @@ func (a *App) apiSave(rq *request, rec *runtime.Record, status int) error {
 			}
 		}
 	}
+	// A value written from a version of the record that is not the one
+	// held, to a slot changed since: someone else has changed it, whatever
+	// they changed it to. (A value that happens to be the one the slot has
+	// now is no change to save, and would be answered as saved — a client
+	// that read 4, added one and sent 5 would be told so though another had
+	// already made it 5.)
+	if rq.read != 0 && rq.read != rq.held && a.Reg.View != nil {
+		changed, known := a.Reg.View.Changed(c.Name, rec.ID(), rq.read)
+		fields := runtime.FieldErrors{}
+		for k := range in {
+			if c.Slot(k) == nil {
+				continue
+			}
+			if !known || containsString(changed, k) {
+				fields[k] = "changed by someone else since the version you read"
+			}
+		}
+		if len(fields) > 0 {
+			return &httpError{status: http.StatusConflict, msg: "the record was changed by someone else", fields: fields}
+		}
+	}
 	if errs := a.Reg.AssignFor(rq.ctx(), rec, rq.p, in, ownerOf(c)); errs != nil {
 		return &httpError{status: http.StatusUnprocessableEntity, msg: "validation failed", fields: errs}
 	}
@@ -504,4 +526,13 @@ func equalityFilter(c *model.Class, s *model.Slot) bool {
 // nothing.
 func publicSlot(s *model.Slot) bool {
 	return s.Type != "password" && s.Read != "owner" && s.PrivateWhen == nil
+}
+
+func containsString(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
 }

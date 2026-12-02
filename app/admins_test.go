@@ -118,7 +118,7 @@ func TestAdminsPage(t *testing.T) {
 	if code, _, _ := cat.get("/c/walks"); code != http.StatusForbidden {
 		t.Fatalf("cat at a level-3 section: %d", code)
 	}
-	if _, body, _ := cat.get("/admin/media"); strings.Contains(body, ">Services</a>") || strings.Contains(body, ">Admins</a>") || !strings.Contains(body, ">Media</a>") {
+	if _, body, _ := cat.get("/admin/media"); strings.Contains(body, ">Service Configuration</a>") || strings.Contains(body, ">Admins</a>") || !strings.Contains(body, ">Media</a>") {
 		t.Fatalf("cat's admin navigation:\n%s", body)
 	}
 	if code, _, _ := cat.post("/admin/admins", url.Values{"_csrf": {cat.csrf("/admin/media")}, "action": {"remove"}, "id": {adminID(t, a, "bea@example.com")}}); code != http.StatusForbidden {

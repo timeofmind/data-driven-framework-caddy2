@@ -24,15 +24,22 @@ const (
 )
 
 // adminNav is the admin area's navigation from its sections: the same, with
-// the Data Manager under Advanced, a menu at the end.
+// what is the server's own plumbing rather than the application's — Service
+// Configuration, and the Data Manager — under Advanced, a menu at the end.
 func adminNav(sections []ux.Anchor, dataAt string) []ux.Anchor {
 	var nav, advanced []ux.Anchor
 	for _, s := range sections {
-		if dataAt != "" && s.URL == dataAt {
+		switch {
+		case s.URL == servicesPath:
+			if s.Label == "Services" {
+				s.Label = "Service Configuration" // as its page is headed
+			}
+			advanced = append([]ux.Anchor{s}, advanced...) // first in the menu
+		case dataAt != "" && s.URL == dataAt:
 			advanced = append(advanced, s)
-			continue
+		default:
+			nav = append(nav, s)
 		}
-		nav = append(nav, s)
 	}
 	if len(advanced) > 0 {
 		nav = append(nav, ux.Anchor{Label: "Advanced", URL: advanced[0].URL, Level: advanced[0].Level, Sub: advanced})
