@@ -6,8 +6,8 @@ require (
 	github.com/caddyserver/caddy/v2 v2.11.7
 	github.com/muktihari/fit v0.28.5
 	github.com/spf13/cobra v1.10.2
-	github.com/timeofmind/data-driven-framework-go v0.80.1-0.20261202073324-926e2a4c01d2
-	github.com/timeofmind/data-driven-framework-listeners v0.6.6-0.20261202073302-1a22c8597a62
+	github.com/timeofmind/data-driven-framework-go v0.80.1-0.20261202082808-41e474260f30
+	github.com/timeofmind/data-driven-framework-listeners v0.6.6-0.20261202082152-297641450d6d
 	gopkg.in/yaml.v3 v3.0.1
 )
 
