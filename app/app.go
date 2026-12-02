@@ -37,6 +37,7 @@ import (
 	webux "github.com/timeofmind/data-driven-framework-go/web-ux"
 	_ "github.com/timeofmind/data-driven-framework-listeners/appbuilder"
 	"github.com/timeofmind/data-driven-framework-listeners/cloudflare"
+	_ "github.com/timeofmind/data-driven-framework-listeners/diskredundancy"
 	_ "github.com/timeofmind/data-driven-framework-listeners/elasticsearch"
 	_ "github.com/timeofmind/data-driven-framework-listeners/httpget"
 	_ "github.com/timeofmind/data-driven-framework-listeners/image"
