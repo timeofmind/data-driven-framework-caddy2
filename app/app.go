@@ -20,6 +20,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -305,6 +307,35 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 			cfg.Logger.Info("added record versions", "tables", added)
 		}
 	}
+	// Whether the application's datetimes are moments (kept in UTC, shown in
+	// each viewer's zone) or wall clocks in its own zone, as they were: said
+	// in its data. A node never guesses: with its database away it goes by
+	// what it remembered beside its change log, and with nothing remembered
+	// it does not start.
+	timesFile := ""
+	if cfg.LogDir != "" {
+		timesFile = filepath.Join(cfg.LogDir, "times")
+	}
+	moments, err := reg.LoadMoments(ctx, timesFile)
+	if err != nil {
+		reg.Close()
+		return nil, fmt.Errorf("datadriven: whether this application's times are moments is said in its database, which cannot be reached, and this node has not been told before: %w", err)
+	}
+	if !moments && os.Getenv("DD_TIMES_CONVERT") == "utc" && len(waiting) == 0 {
+		// Asked for, as the node starts — which is to be the only node of
+		// the application running: the stored times become moments.
+		rep, err := reg.ConvertToMoments(ctx, timesAlreadyUTC(man))
+		if err != nil {
+			reg.Close()
+			return nil, fmt.Errorf("datadriven: converting the application's times: %w", err)
+		}
+		cfg.Logger.Info("the application's stored times are moments now, in UTC (they were wall clocks in its zone); what was there is kept in _framework_times_before",
+			"values", rep.Values, "records", rep.Records, "in_a_repeated_hour", rep.Twice, "in_a_skipped_hour", rep.Skipped, "zone", loc.String())
+		if moments, err = reg.LoadMoments(ctx, timesFile); err != nil || !moments {
+			reg.Close()
+			return nil, fmt.Errorf("datadriven: the application's times were converted and its data does not say so: %v", err)
+		}
+	}
 	// The settings admins stored on the Service Configuration page: the
 	// destinations that have some are opened again with them.
 	reopenStored(ctx, reg, cfg.TokenKey, cfg.Logger)
@@ -313,7 +344,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	}
 	bg, cancel := context.WithCancel(context.Background())
 	if len(waiting) > 0 {
-		go awaitStores(bg, reg, m, waiting, cfg.Logger)
+		go awaitStores(bg, reg, m, waiting, timesFile, cfg.Logger)
 	}
 	if cfg.LogDir != "" {
 		disk := cfg.LogDisk
@@ -679,7 +710,7 @@ func unreachable(err error) bool {
 // awaitStores checks, when each answers, the tables of the stores that
 // could not be reached as the node started, and then has them handed what
 // has waited for them.
-func awaitStores(ctx context.Context, reg *runtime.Registry, m *model.Model, names []string, log *slog.Logger) {
+func awaitStores(ctx context.Context, reg *runtime.Registry, m *model.Model, names []string, timesFile string, log *slog.Logger) {
 	left := append([]string(nil), names...)
 	for len(left) > 0 {
 		select {
@@ -703,6 +734,7 @@ func awaitStores(ctx context.Context, reg *runtime.Registry, m *model.Model, nam
 				if len(added) > 0 {
 					log.Info("added record versions", "tables", added)
 				}
+				reg.LoadMoments(ctx, timesFile) // remembered beside the change log, for the next start without it
 				for _, name := range names {
 					reg.StoreReady(name)
 				}
@@ -923,7 +955,35 @@ type request struct {
 	read, held int64
 }
 
-func (rq *request) ctx() context.Context { return rq.r.Context() }
+// ctx is the request's context: what is written through it without a zone
+// of its own (a time in a script's JSON) is in the viewer's zone, as the
+// request says it (X-DD-Timezone, or the zone's cookie).
+func (rq *request) ctx() context.Context {
+	c := rq.r.Context()
+	if _, zone := webux.ViewerClock(rq.r); zone != "" {
+		if loc, err := time.LoadLocation(zone); err == nil {
+			return runtime.WithZone(c, loc)
+		}
+	}
+	return c
+}
+
+// timesAlreadyUTC names the slots the server has always written in UTC — its
+// own sessions, links and settings, and an application's reset codes: a
+// conversion of the application's times leaves them as they are.
+func timesAlreadyUTC(man *Manifest) func(class, slot string) bool {
+	reset := ""
+	if man != nil {
+		reset = man.PasswordReset.Class
+	}
+	return func(class, slot string) bool {
+		switch class + "." + slot {
+		case "FrameworkSession.expires_at", "FrameworkServiceSetting.updated_at", "FrameworkAdminLink.renewed_at":
+			return true
+		}
+		return reset != "" && class == reset && (slot == "expires_at" || slot == "used_at")
+	}
+}
 
 func (a *App) webRequest(rq *request) *webux.Request {
 	wr := &webux.Request{W: rq.w, R: rq.r, Viewer: rq.p, CSRF: rq.csrf, Base: a.cfg.BasePath, Session: rq.session}

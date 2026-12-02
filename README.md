@@ -60,6 +60,16 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
   for it while it waited is delivered. A destination without all its settings no longer
   keeps the app from starting: it waits, parking what flows to it. See the framework's
   `docs/service-configuration.md`.
+- **Times**: an application's datetimes are moments, kept in UTC and shown in each
+  viewer's zone (the framework's `docs/data-model.md`, *Times*). A new application keeps
+  moments from its start. One made before is converted once, **with every other node of it
+  stopped**, by starting one node with `DD_TIMES_CONVERT=utc` in its environment: the
+  node converts as it starts and says what it did in its log; what was there is kept in
+  `_framework_times_before`. The API gives a moment as ISO 8601 UTC
+  (`2026-12-02T02:00:00Z`) and reads a time written without an offset in the zone the
+  request names (`X-DD-Timezone`, or the `dd_tz` cookie), else the app's. A node remembers
+  beside its change log (`times`) which its data holds, for a start while the database
+  is away.
 - **Data Manager** (`/admin/data`, under **Advanced** in the admin navigation, beside Service Configuration): every
   record type of the app's model with its fields (label, type, length, what the model
   says of each); a field whose values are unique opens a search, the value is looked up
