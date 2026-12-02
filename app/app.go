@@ -277,7 +277,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		if !l.Caps().Schema {
 			continue
 		}
-		res, err := l.Prepare(ctx, m, listener.PrepareOptions{Classes: reg.Holds(name)})
+		res, err := l.Prepare(ctx, m, reg.PrepareOptions(name)) // the classes it holds, and of each the slots its route subscribes it to
 		if err != nil {
 			reg.Close()
 			return nil, fmt.Errorf("datadriven: schema (%s): %w", name, err)
@@ -291,6 +291,9 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		for _, p := range res.Pending {
 			cfg.Logger.Warn("schema difference needs a manual migration", "listener", name, "detail", p)
 		}
+	}
+	for _, slot := range reg.Unheld() {
+		cfg.Logger.Info("a slot no store is subscribed to: it is kept in memory only, and is empty once its record is read again from its source", "slot", slot)
 	}
 	if added, err := reg.EnsureVersions(ctx); err != nil {
 		reg.Close()
