@@ -40,7 +40,11 @@ type Manifest struct {
 	Theme    string   `yaml:"theme"`
 	Mobile   string   `yaml:"mobile"`
 	Timezone string   `yaml:"timezone"`
-	Signup   struct {
+	// Times: "utc" — the application's datetimes are moments, kept in UTC and
+	// shown in each viewer's zone. "" or "wall": wall clocks in Timezone, as
+	// applications written before moments are.
+	Times  string `yaml:"times"`
+	Signup struct {
 		Enabled *bool  `yaml:"enabled"`
 		Intro   string `yaml:"intro"`
 	} `yaml:"signup"`

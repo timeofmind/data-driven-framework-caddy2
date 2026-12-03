@@ -20,8 +20,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -227,6 +225,9 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("app.yaml timezone: %w", err)
 	}
+	if man.Times != "" && man.Times != "utc" && man.Times != "wall" {
+		return nil, fmt.Errorf("app.yaml times: %q is not utc (datetimes are moments, kept in UTC) or wall (wall clocks in the app's zone, the default)", man.Times)
+	}
 	files, err := man.ModelFiles()
 	if err != nil {
 		return nil, err
@@ -308,34 +309,10 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		}
 	}
 	// Whether the application's datetimes are moments (kept in UTC, shown in
-	// each viewer's zone) or wall clocks in its own zone, as they were: said
-	// in its data. A node never guesses: with its database away it goes by
-	// what it remembered beside its change log, and with nothing remembered
-	// it does not start.
-	timesFile := ""
-	if cfg.LogDir != "" {
-		timesFile = filepath.Join(cfg.LogDir, "times")
-	}
-	moments, err := reg.LoadMoments(ctx, timesFile)
-	if err != nil {
-		reg.Close()
-		return nil, fmt.Errorf("datadriven: whether this application's times are moments is said in its database, which cannot be reached, and this node has not been told before: %w", err)
-	}
-	if !moments && os.Getenv("DD_TIMES_CONVERT") == "utc" && len(waiting) == 0 {
-		// Asked for, as the node starts — which is to be the only node of
-		// the application running: the stored times become moments.
-		rep, err := reg.ConvertToMoments(ctx, timesAlreadyUTC(man))
-		if err != nil {
-			reg.Close()
-			return nil, fmt.Errorf("datadriven: converting the application's times: %w", err)
-		}
-		cfg.Logger.Info("the application's stored times are moments now, in UTC (they were wall clocks in its zone); what was there is kept in _framework_times_before",
-			"values", rep.Values, "records", rep.Records, "in_a_repeated_hour", rep.Twice, "in_a_skipped_hour", rep.Skipped, "zone", loc.String())
-		if moments, err = reg.LoadMoments(ctx, timesFile); err != nil || !moments {
-			reg.Close()
-			return nil, fmt.Errorf("datadriven: the application's times were converted and its data does not say so: %v", err)
-		}
-	}
+	// each viewer's zone) or wall clocks in its own zone, as they were before
+	// moments: the application says, in its manifest (times: utc). The node
+	// asks no store to know.
+	reg.UseMoments(man.Times == "utc")
 	// The settings admins stored on the Service Configuration page: the
 	// destinations that have some are opened again with them.
 	reopenStored(ctx, reg, cfg.TokenKey, cfg.Logger)
@@ -344,7 +321,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	}
 	bg, cancel := context.WithCancel(context.Background())
 	if len(waiting) > 0 {
-		go awaitStores(bg, reg, m, waiting, timesFile, cfg.Logger)
+		go awaitStores(bg, reg, m, waiting, cfg.Logger)
 	}
 	if cfg.LogDir != "" {
 		disk := cfg.LogDisk
@@ -710,7 +687,7 @@ func unreachable(err error) bool {
 // awaitStores checks, when each answers, the tables of the stores that
 // could not be reached as the node started, and then has them handed what
 // has waited for them.
-func awaitStores(ctx context.Context, reg *runtime.Registry, m *model.Model, names []string, timesFile string, log *slog.Logger) {
+func awaitStores(ctx context.Context, reg *runtime.Registry, m *model.Model, names []string, log *slog.Logger) {
 	left := append([]string(nil), names...)
 	for len(left) > 0 {
 		select {
@@ -734,7 +711,6 @@ func awaitStores(ctx context.Context, reg *runtime.Registry, m *model.Model, nam
 				if len(added) > 0 {
 					log.Info("added record versions", "tables", added)
 				}
-				reg.LoadMoments(ctx, timesFile) // remembered beside the change log, for the next start without it
 				for _, name := range names {
 					reg.StoreReady(name)
 				}
@@ -1331,4 +1307,38 @@ func settleUntilDone(ctx context.Context, try func() error, log *slog.Logger, fi
 			wait = most
 		}
 	}
+}
+
+// ConvertTimes is the operator's tool behind `caddy dd-times`: it opens the
+// application at cfg — which is to have **no node running** — and converts
+// its store's datetimes from wall clocks in the application's zone to
+// moments in UTC ("convert"), puts them back as they were ("revert"), or
+// lets go of what the conversion kept ("drop"). The server's own UTC columns
+// are left as they are. After a conversion the application says times: utc
+// in its app.yaml, and its nodes are started.
+func ConvertTimes(ctx context.Context, cfg Config, what string) (string, error) {
+	cfg.NoTimers = true
+	a, err := New(ctx, cfg)
+	if err != nil {
+		return "", err
+	}
+	defer a.Close()
+	switch what {
+	case "convert":
+		rep, err := a.Reg.ConvertToMoments(ctx, timesAlreadyUTC(a.man))
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("converted %d times in %d records to UTC (they were wall clocks in %s); %d were in an hour the clocks repeated (taken as the first), %d in an hour the clocks skipped (moved forward by the gap). What was there is kept in _framework_times_before. Now write `times: utc` in app.yaml and start the nodes.",
+			rep.Values, rep.Records, a.Reg.Location, rep.Twice, rep.Skipped), nil
+	case "revert":
+		n, err := a.Reg.RevertMoments(ctx)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("put back %d times as they were. Now take `times: utc` out of app.yaml and start the nodes.", n), nil
+	case "drop":
+		return "let go of what the conversion kept", a.Reg.DropTimesBefore(ctx)
+	}
+	return "", fmt.Errorf("times: %q is not convert, revert or drop", what)
 }
