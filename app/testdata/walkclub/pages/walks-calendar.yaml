@@ -5,6 +5,7 @@ interface_views:
     links:
       - {page: walks, label: List view, style: ghost}
   - type: calendar
+    live: push
     show:
       - {class: Walk, text: "{title + ' · ' + round(distance_km, 1) + ' km'}", drag: true}
     add:

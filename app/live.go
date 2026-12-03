@@ -99,6 +99,7 @@ func (a *App) live(rq *request, path string) error {
 			for _, n := range batch {
 				for _, f := range follow {
 					if ev := a.liveEvent(ctx, rq.p, f, n); ev != nil {
+						a.placeEvent(ur, p, ev, n)
 						events = append(events, ev)
 					}
 				}
@@ -114,6 +115,21 @@ func (a *App) live(rq *request, path string) error {
 				return nil
 			}
 		}
+	}
+}
+
+// placeEvent adds to a change event for a calendar or grid view where the
+// change put the entry, when moving it is all the change did (the same
+// placements a move's answer carries): the client library moves the entry's
+// element there itself and fetches nothing (docs/drawing-by-address.md, "Other
+// viewers"). Any other change is left for the view to be drawn again.
+func (a *App) placeEvent(ur *ux.Request, p *ux.Page, ev map[string]any, n runtime.Notice) {
+	v := p.View(fmt.Sprint(ev["view"]))
+	if v == nil || (v.Type != "calendar" && v.Type != "grid") || n.Kind != listener.Update {
+		return
+	}
+	if pl, ok := a.engine.Placements(ur, p, v.Name, []runtime.Notice{n}); ok && len(pl) > 0 {
+		ev["placements"] = pl
 	}
 }
 

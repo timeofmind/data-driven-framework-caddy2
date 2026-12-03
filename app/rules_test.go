@@ -1,15 +1,18 @@
 package app
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/timeofmind/data-driven-framework-go/runtime"
+	"github.com/timeofmind/data-driven-framework-go/ux"
 )
 
 // TestRules covers the schema rules in forms and pages: options narrowed by
@@ -101,8 +104,8 @@ func TestCalendarRanges(t *testing.T) {
 	b.signup("ann@example.org", "Ann")
 	meet := mustID(b.create("/c/meets/new", url.Values{"name": {"Coast relays"}, "start_date": {"2027-03-12"}, "end_date": {"2027-03-14"}}))
 	_, cal, _ := b.get("/c/meets/calendar?month=2027-03")
-	if strings.Count(cal, ">Coast relays<") != 3 {
-		t.Errorf("a three-day meet should show on three days, got %d", strings.Count(cal, ">Coast relays<"))
+	if es := calEntries(t, cal); len(es) != 1 || es[0].Text != "Coast relays" || es[0].Cell != "2027-03-12" || es[0].Days != 3 {
+		t.Errorf("a three-day meet should cover three days from the 12th: %+v", es)
 	}
 	_, mine, _ := b.get("/calendar?month=2027-03")
 	if strings.Contains(mine, "Coast relays") {
@@ -110,8 +113,8 @@ func TestCalendarRanges(t *testing.T) {
 	}
 	entry := mustID(b.create("/c/meet-entries/new?meet_id="+itoa(meet), url.Values{"meet_id": {itoa(meet)}}))
 	_, mine, _ = b.get("/calendar?month=2027-03")
-	if strings.Count(mine, ">Coast relays (entered)<") != 3 {
-		t.Errorf("an entry shows on each day of its meet, got %d", strings.Count(mine, ">Coast relays (entered)<"))
+	if es := calEntries(t, mine); len(es) != 1 || es[0].Text != "Coast relays (entered)" || es[0].Days != 3 {
+		t.Errorf("an entry covers each day of its meet: %+v", es)
 	}
 	if _, page, _ := b.get("/c/meet-entries/" + itoa(entry)); !strings.Contains(page, "<h1>Coast relays</h1>") {
 		t.Error("an entry's page is titled by its meet (title through the link)")
@@ -130,11 +133,21 @@ func TestReschedule(t *testing.T) {
 	walk := mustID(ann.create("/c/walks/new", url.Values{"day": {"2027-03-10"}, "title": {"Hill loop"}}))
 	ann.create("/c/meetups/new", url.Values{"title": {"Sunday stroll"}, "day": {"2027-03-14"}})
 	_, cal, _ := ann.get("/calendar?month=2027-03")
-	m := regexp.MustCompile(`data-dd-record="` + itoa(walk) + `" data-dd-show="(\d+)"`).FindStringSubmatch(cal)
-	if m == nil || !strings.Contains(cal, "/_dd/grid.") || !strings.Contains(cal, `data-cell="2027-03-10"`) || !strings.Contains(cal, `data-dd-view="calendar1"`) {
+	var m []string
+	drags := 0
+	es := calEntries(t, cal)
+	for _, e := range es {
+		if e.Record == walk && e.Drag && e.Cell == "2027-03-10" {
+			m = []string{"", strconv.Itoa(e.Show)}
+		}
+		if e.Drag {
+			drags++
+		}
+	}
+	if m == nil || !strings.Contains(cal, "/_dd/grid.") || !strings.Contains(cal, `data-dd-view="calendar1"`) {
 		t.Fatalf("a walk can be dragged:\n%s", cal)
 	}
-	if strings.Count(cal, `draggable="true"`) != 1 || strings.Count(cal, "data-dd-record=") != 2 || !strings.Contains(cal, "/_dd/dd.") {
+	if drags != 1 || len(es) != 2 || !strings.Contains(cal, "/_dd/dd.") {
 		t.Error("meetups are not draggable on the calendar (no drag in its show), but every entry is a row of the client library")
 	}
 	// the client library's script (the page's first script is stay.js, on every page)
@@ -302,4 +315,20 @@ func TestMoveToPosition(t *testing.T) {
 	if code, _ := move(other, other.csrf("/c/trips/new"), "1"); code == http.StatusSeeOther || order() != "1:1 2:2 3:9" {
 		t.Errorf("only someone who may edit it can move it: %d %s", code, order())
 	}
+}
+
+// calEntries is the entries a page's calendar (or grid) is drawn from: the
+// data its client component reads.
+func calEntries(t *testing.T, page string) []ux.GridEntry {
+	t.Helper()
+	_, rest, ok := strings.Cut(page, "data-dd-data>")
+	body, _, ok2 := strings.Cut(rest, "</script>")
+	if !ok || !ok2 {
+		t.Fatalf("no calendar data:\n%s", page)
+	}
+	var d ux.GridClient
+	if err := json.Unmarshal([]byte(body), &d); err != nil {
+		t.Fatalf("%v: %s", err, body)
+	}
+	return d.Entries
 }
