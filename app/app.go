@@ -530,9 +530,21 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		Engine: a.engine, Name: man.Name, Tagline: man.Tagline, Nav: man.Nav, ThemeDir: man.ThemeDir(), MobileDir: man.MobileDir(), Layout: man.Layout,
 		Signup: a.auth != nil && man.signupEnabled(), Reset: a.resetEnabled(), Log: cfg.Logger,
 		Upload: a.uploadView, UploadInfo: a.uploadInfo, AdminSections: adminNav(adminSections, dataAt), AdminNotices: a.adminNotices, AdminSectionShown: a.adminSectionShown,
-		SupportOn:     a.agentOn,
-		Look:          a.lookOverlay,
-		SolverScript:  cfg.BotDefence,
+		SupportOn:    a.agentOn,
+		Look:         a.lookOverlay,
+		SolverScript: cfg.BotDefence,
+		Watch: func(n int) (<-chan runtime.Notice, func()) {
+			if a.Reg.View == nil {
+				return nil, func() {}
+			}
+			return a.Reg.View.Watch(n)
+		},
+		Version: func() int64 {
+			if a.Reg.View == nil {
+				return 0
+			}
+			return a.Reg.View.AppliedVersion()
+		},
 		Staging:       stagingBanner(cfg.Staging),
 		FramedBy:      cfg.FramedBy,
 		StagingLink:   stagingLink(cfg.Staging),
