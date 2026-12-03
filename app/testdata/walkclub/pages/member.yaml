@@ -2,9 +2,9 @@ path: "/c/members/{id}"
 record: {class: Member, id: id}
 default_for: Member
 interface_views:
-  - type: detail
-    fields: [tz]
-    actions:
+  - component: detail
+    slots: {fields: [tz]}
+    may:
       - edit: {page: edit-member, label: Edit profile}
       - delete:
           then: {url: /}

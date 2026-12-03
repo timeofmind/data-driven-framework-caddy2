@@ -2,8 +2,8 @@ path: "/c/kits/{id}"
 record: {class: Kit, id: id}
 default_for: Kit
 interface_views:
-  - type: detail
-    fields: [mode]
+  - component: detail
+    slots: {fields: [mode]}
   - component: table
     may: [open, add, delete]
     title: Trips

@@ -2,10 +2,10 @@ path: "/c/routes/{id}"
 record: {class: Route, id: id}
 default_for: Route
 interface_views:
-  - type: detail
-    fields: [member_id, distance_km, last_walked, visibility, based_on_id]
-    actions:
-      - {action: copy, label: Copy route}
+  - component: detail
+    slots: {fields: [member_id, distance_km, last_walked, visibility, based_on_id]}
+    may:
+      - {copy: {label: Copy route}}
       - edit: {page: edit-route}
       - delete:
           then: {page: routes}

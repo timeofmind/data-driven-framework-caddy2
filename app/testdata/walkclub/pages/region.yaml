@@ -2,8 +2,8 @@ path: "/c/regions/{id}"
 record: {class: Region, id: id}
 default_for: Region
 interface_views:
-  - type: detail
-    actions:
+  - component: detail
+    may:
       - edit: {page: edit-region}
       - delete:
           then: {page: regions}

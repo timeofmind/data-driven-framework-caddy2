@@ -2,9 +2,9 @@ path: "/c/terrains/{id}"
 record: {class: Terrain, id: id}
 default_for: Terrain
 interface_views:
-  - type: detail
-    fields: [region_id, parent_id]
-    actions:
+  - component: detail
+    slots: {fields: [region_id, parent_id]}
+    may:
       - edit: {page: edit-terrain}
       - delete:
           then: {page: terrains}

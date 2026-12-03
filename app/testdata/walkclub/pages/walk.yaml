@@ -2,9 +2,9 @@ path: "/c/walks/{id}"
 record: {class: Walk, id: id}
 default_for: Walk
 interface_views:
-  - type: detail
-    fields: [member_id, route_id, day, kind, distance_km, duration, moving, visibility, pace]
-    actions:
+  - component: detail
+    slots: {fields: [member_id, route_id, day, kind, distance_km, duration, moving, visibility, pace]}
+    may:
       - edit: {page: edit-walk}
       - delete:
           then: {page: walks}

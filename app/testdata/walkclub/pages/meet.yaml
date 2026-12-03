@@ -2,9 +2,9 @@ path: "/c/meets/{id}"
 record: {class: Meet, id: id}
 default_for: Meet
 interface_views:
-  - type: detail
-    fields: [created_by, start_date, end_date]
-    actions:
+  - component: detail
+    slots: {fields: [created_by, start_date, end_date]}
+    may:
       - edit: {page: edit-meet}
       - delete:
           then: {page: meets}

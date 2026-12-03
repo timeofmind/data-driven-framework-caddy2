@@ -2,9 +2,9 @@ path: "/c/attendances/{id}"
 record: {class: Attendance, id: id}
 default_for: Attendance
 interface_views:
-  - type: detail
-    fields: [member_id, meetup_id]
-    actions:
+  - component: detail
+    slots: {fields: [member_id, meetup_id]}
+    may:
       - edit: {page: edit-attendance}
       - delete:
           then: {page: attendances}

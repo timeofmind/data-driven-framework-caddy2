@@ -2,9 +2,9 @@ path: "/c/meetups/{id}"
 record: {class: Meetup, id: id}
 default_for: Meetup
 interface_views:
-  - type: detail
-    fields: [organizer_id, day, open]
-    actions:
+  - component: detail
+    slots: {fields: [organizer_id, day, open]}
+    may:
       - edit: {page: edit-meetup}
       - delete:
           then: {page: meetups}

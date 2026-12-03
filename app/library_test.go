@@ -94,7 +94,7 @@ func TestSharedLibrary(t *testing.T) {
 
 	// The record page passes the search on to its copy action and to "add outing".
 	_, page, _ := ben.get("/c/routes/" + itoa(dune) + "?_search=" + itoa(forest))
-	if !strings.Contains(page, "/c/routes/"+itoa(dune)+"?_action=copy&amp;_op=action&amp;_search="+itoa(forest)+"&amp;_view=detail1") {
+	if !strings.Contains(page, "/c/routes/"+itoa(dune)+`?_action=copy\u0026_op=action\u0026_search=`+itoa(forest)+`\u0026_view=detail1"`) {
 		t.Error("copy link should carry _search")
 	}
 	if !strings.Contains(page, "/c/outings/new?route_id="+itoa(dune)+"&amp;_search="+itoa(forest)) {

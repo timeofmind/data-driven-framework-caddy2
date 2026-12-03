@@ -2,9 +2,9 @@ path: "/c/meet-entries/{id}"
 record: {class: MeetEntry, id: id}
 default_for: MeetEntry
 interface_views:
-  - type: detail
-    fields: [member_id, meet_id]
-    actions:
+  - component: detail
+    slots: {fields: [member_id, meet_id]}
+    may:
       - edit: {page: edit-meet-entry}
       - delete:
           then: {page: meet-entries}

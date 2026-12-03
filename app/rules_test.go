@@ -295,7 +295,7 @@ func TestMoveToPosition(t *testing.T) {
 	first := rows[0].ID()
 	stagePage := "/c/stages/" + itoa(first)
 	_, page, _ = b.get(stagePage)
-	if !strings.Contains(page, "Move to position") || !strings.Contains(page, `name="_position" min="1" max="3" value="1"`) {
+	if !strings.Contains(page, "Move to position") || !strings.Contains(page, `"Value":1,"Max":3,"Label":"Move to position"`) {
 		t.Fatalf("a row of an ordered list offers to move it:\n%s", page)
 	}
 	tok := b.csrf(stagePage)
