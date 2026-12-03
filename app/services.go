@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/timeofmind/data-driven-framework-go/listener"
+	"github.com/timeofmind/data-driven-framework-go/routing"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
 	"github.com/timeofmind/data-driven-framework-go/ux"
 )
@@ -100,7 +101,13 @@ func (a *App) settingsClass() *runtime.Handle { return a.Reg.MustClass("Framewor
 // whose type is public in the directory, and the services an owner
 // activated that the routing does not name yet (unused.go).
 func (a *App) configurable() []string {
-	rt := a.Reg.Routing
+	return configurableOf(a.Reg.Routing, a.activatedServices())
+}
+
+// configurableOf is configurable for a routing and the services owners
+// activated that it does not name (activatedOf): the page's services, and
+// the services command's.
+func configurableOf(rt *routing.Routing, activated map[string]string) []string {
 	sources := map[string]bool{}
 	for _, r := range rt.Routes {
 		sources[r.Source] = true
@@ -116,7 +123,7 @@ func (a *App) configurable() []string {
 		}
 		out = append(out, name)
 	}
-	for name := range a.activatedServices() {
+	for name := range activated {
 		out = append(out, name)
 	}
 	sort.Strings(out)

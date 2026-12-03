@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/timeofmind/data-driven-framework-go/listener"
+	"github.com/timeofmind/data-driven-framework-go/routing"
 	"github.com/timeofmind/data-driven-framework-listeners/endpoint"
 )
 
@@ -42,12 +43,18 @@ func (a *App) setActivated(v map[string]string) {
 // activatedServices are the services owners activated that the routing does
 // not name (yet): name → kind.
 func (a *App) activatedServices() map[string]string {
-	infos := infosByType()
 	a.choicesMu.Lock()
 	defer a.choicesMu.Unlock()
+	return activatedOf(a.Reg.Routing, a.activated)
+}
+
+// activatedOf are the services of the stored activations (name → kind)
+// the routing does not name, of a kind the server offers.
+func activatedOf(rt *routing.Routing, activated map[string]string) map[string]string {
+	infos := infosByType()
 	out := map[string]string{}
-	for name, typ := range a.activated {
-		if _, routed := a.Reg.Routing.Listeners[name]; routed {
+	for name, typ := range activated {
+		if _, routed := rt.Listeners[name]; routed {
 			continue // hooked up: the routing's own now
 		}
 		if info, ok := infos[typ]; ok && !info.Private {
