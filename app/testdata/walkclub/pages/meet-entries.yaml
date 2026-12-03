@@ -4,9 +4,9 @@ interface_views:
   - type: text
     links:
       - {page: meet-entries-calendar, label: Calendar view, style: ghost}
-  - type: list
+  - component: table
+    may: [open, add, delete]
     name: list
-    data: {class: MeetEntry}
-    fields: [member_id, meet_id]
-    mine: true
+    data: {class: MeetEntry, mine: true}
+    slots: {columns: [member_id, meet_id]}
     add: {page: new-meet-entry, label: New meet entry}

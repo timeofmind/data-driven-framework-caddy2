@@ -1,9 +1,8 @@
 path: /c/members
 title: Members
 interface_views:
-  - type: list
+  - component: table
+    may: [open, delete]
     name: list
-    data: {class: Member}
-    fields: [name, tz]
-    search: [name]
-    mine: true
+    data: {class: Member, search: [name], mine: true}
+    slots: {columns: [name, tz]}

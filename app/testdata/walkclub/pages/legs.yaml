@@ -1,8 +1,9 @@
 path: /c/legs
 title: Legs
 interface_views:
-  - type: list
+  - component: table
+    may: [open, add, delete]
     name: list
     data: {class: Leg}
-    fields: [walk_id, n, distance_km, duration]
+    slots: {columns: [walk_id, n, distance_km, duration]}
     add: {page: new-leg, label: New leg}

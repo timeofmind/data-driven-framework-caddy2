@@ -4,10 +4,9 @@ interface_views:
   - type: text
     links:
       - {page: walks-calendar, label: Calendar view, style: ghost}
-  - type: list
+  - component: table
+    may: [open, add, delete]
     name: list
-    data: {class: Walk, order: day desc}
-    fields: [member_id, route_id, day, title, kind, distance_km, duration, moving]
-    search: [title]
-    mine: true
+    data: {class: Walk, order: day desc, search: [title], mine: true}
+    slots: {columns: [member_id, route_id, day, title, kind, distance_km, duration, moving]}
     add: {page: new-walk, label: New walk}

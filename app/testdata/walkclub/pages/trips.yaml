@@ -1,10 +1,9 @@
 path: /c/trips
 title: Trips
 interface_views:
-  - type: list
+  - component: table
+    may: [open, add, delete]
     name: list
-    data: {class: Trip}
-    fields: [member_id, name, mode, path, kit_id]
-    search: [name]
-    mine: true
+    data: {class: Trip, search: [name], mine: true}
+    slots: {columns: [member_id, name, mode, path, kit_id]}
     add: {page: new-trip, label: New trip}

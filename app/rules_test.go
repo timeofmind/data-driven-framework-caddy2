@@ -248,10 +248,10 @@ func TestLabelWhen(t *testing.T) {
 	}
 	seg := mustID(b.create("/c/stages/new?trip_id="+itoa(ride), url.Values{"trip_id": {itoa(ride)}, "km": {"12"}, "by": {"time"}, "minutes": {"30"}}))
 	_, page, _ := b.get("/c/trips/" + itoa(ride))
-	if !strings.Contains(page, "<h2>Segments</h2>") || !strings.Contains(page, "Add segment") || !strings.Contains(page, ">Km ridden<") {
+	if !strings.Contains(page, "<h2>Segments</h2>") || !strings.Contains(page, "Add segment") || !strings.Contains(page, `"label":"Km ridden"`) {
 		t.Errorf("a cycling trip's section should say Segments / Add segment / Km ridden")
 	}
-	if !strings.Contains(page, ">Minutes</th>") || strings.Contains(page, ">Effort</th>") {
+	if !strings.Contains(page, `"label":"Minutes"`) || strings.Contains(page, `"label":"Effort"`) {
 		t.Errorf("columns that apply to no row (effort, for a timed segment) are left out")
 	}
 	_, page, _ = b.get("/c/trips/" + itoa(walk))
@@ -275,7 +275,7 @@ func TestMoveToPosition(t *testing.T) {
 		b.create("/c/stages/new?trip_id="+itoa(walk), url.Values{"trip_id": {itoa(walk)}, "km": {km}, "by": {"time"}, "minutes": {"10"}})
 	}
 	_, page, _ := b.get("/c/trips/" + itoa(walk))
-	if !strings.Contains(page, ">#</th>") || strings.Contains(page, "at position") {
+	if !strings.Contains(page, `"label":"#"`) || strings.Contains(page, "at position") {
 		t.Fatalf("an ordered list shows # and adds at the end only")
 	}
 	rows, _ := a.Reg.MustClass("Stage").List(t.Context(), runtime.Query{Where: []runtime.Cond{runtime.Eq("trip_id", walk)}, OrderBy: "n asc"})

@@ -1,19 +1,21 @@
 path: /c/routes
 title: Routes
 interface_views:
-  - type: list
+  - component: table
+    may: [open, add, delete]
     name: list
-    data: {class: Route}
-    fields: [member_id, name, distance_km, based_on_id]
-    filters:
-      - name: terrain
-        label: Terrain
-        via: terrains
-        include_children: parent_id
-        group_by: region_id
-        collapse_groups: true
-        rank_by_usage: true
-    sort: [name asc]
-    mine: true
+    data:
+      class: Route
+      filters:
+        - name: terrain
+          label: Terrain
+          via: terrains
+          include_children: parent_id
+          group_by: region_id
+          collapse_groups: true
+          rank_by_usage: true
+      sort: [name asc]
+      mine: true
+    slots: {columns: [member_id, name, distance_km, based_on_id]}
     live: push
     add: {page: new-route, label: New route}

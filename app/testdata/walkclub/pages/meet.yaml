@@ -8,10 +8,11 @@ interface_views:
       - edit: {page: edit-meet}
       - delete:
           then: {page: meets}
-  - type: list
+  - component: table
+    may: [open, add, delete]
     title: Entries
     data: {of: entries, limit: 50}
-    fields: [member_id]
+    slots: {columns: [member_id]}
     add:
       page: new-meet-entry
       label: "I'm going"

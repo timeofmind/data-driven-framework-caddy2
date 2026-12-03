@@ -1,10 +1,9 @@
 path: /c/terrains
 title: Terrains
 interface_views:
-  - type: list
+  - component: table
+    may: [open, add, delete]
     name: list
-    data: {class: Terrain}
-    fields: [region_id, parent_id, name]
-    search: [name]
-    mine: true
+    data: {class: Terrain, search: [name], mine: true}
+    slots: {columns: [region_id, parent_id, name]}
     add: {page: new-terrain, label: New terrain}

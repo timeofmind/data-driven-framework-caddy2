@@ -4,10 +4,9 @@ interface_views:
   - type: text
     links:
       - {page: meetups-calendar, label: Calendar view, style: ghost}
-  - type: list
+  - component: table
+    may: [open, add, delete]
     name: list
-    data: {class: Meetup}
-    fields: [organizer_id, title, day, open]
-    search: [title]
-    mine: true
+    data: {class: Meetup, search: [title], mine: true}
+    slots: {columns: [organizer_id, title, day, open]}
     add: {page: new-meetup, label: New meetup}

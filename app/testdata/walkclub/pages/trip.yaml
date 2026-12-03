@@ -8,9 +8,10 @@ interface_views:
       - edit: {page: edit-trip}
       - delete:
           then: {page: trips}
-  - type: list
+  - component: table
+    may: [open, add, delete, reorder]
     data: {of: stages, limit: 50}
-    fields: [n, km, by, minutes, effort, path]
+    slots: {columns: [n, km, by, minutes, effort, path]}
     reorder: {field: n, with: drag}
     add:
       page: new-stage

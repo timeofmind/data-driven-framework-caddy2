@@ -1,8 +1,9 @@
 path: /c/stages
 title: Stages
 interface_views:
-  - type: list
+  - component: table
+    may: [open, add, delete]
     name: list
     data: {class: Stage}
-    fields: [trip_id, n, km, by, minutes, effort, path]
+    slots: {columns: [trip_id, n, km, by, minutes, effort, path]}
     add: {page: new-stage, label: New stage}

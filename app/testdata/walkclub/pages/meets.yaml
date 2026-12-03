@@ -4,10 +4,9 @@ interface_views:
   - type: text
     links:
       - {page: meets-calendar, label: Calendar view, style: ghost}
-  - type: list
+  - component: table
+    may: [open, add, delete]
     name: list
-    data: {class: Meet}
-    fields: [created_by, name, start_date, end_date]
-    search: [name]
-    mine: true
+    data: {class: Meet, search: [name], mine: true}
+    slots: {columns: [created_by, name, start_date, end_date]}
     add: {page: new-meet, label: New meet}

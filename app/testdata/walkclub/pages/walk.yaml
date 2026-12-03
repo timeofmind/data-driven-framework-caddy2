@@ -8,17 +8,19 @@ interface_views:
       - edit: {page: edit-walk}
       - delete:
           then: {page: walks}
-  - type: list
+  - component: table
+    may: [open, add, delete]
     title: Legs
     data: {of: legs, order: n asc, limit: 50}
-    fields: [n, distance_km, duration]
+    slots: {columns: [n, distance_km, duration]}
     add:
       page: new-leg
       set: {walk_id: record.id}
-  - type: list
+  - component: table
+    may: [open, add, delete]
     title: Best Times
     data: {of: best_times, limit: 50}
-    fields: [member_id, meetup_id, time]
+    slots: {columns: [member_id, meetup_id, time]}
     add:
       page: new-best-time
       set: {walk_id: record.id}

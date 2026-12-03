@@ -4,10 +4,11 @@ default_for: Kit
 interface_views:
   - type: detail
     fields: [mode]
-  - type: list
+  - component: table
+    may: [open, add, delete]
     title: Trips
     data: {of: trips, limit: 50}
-    fields: [member_id, name, mode, path]
+    slots: {columns: [member_id, name, mode, path]}
     add:
       page: new-trip
       set: {kit_id: record.id}

@@ -11,10 +11,11 @@ interface_views:
   - type: chips
     title: Route Terrains
     data: {of: route_terrains}
-  - type: list
+  - component: table
+    may: [open, add, delete]
     title: Terrains
     data: {of: terrains, limit: 50}
-    fields: [region_id, name]
+    slots: {columns: [region_id, name]}
     add:
       page: new-terrain
       set: {parent_id: record.id}

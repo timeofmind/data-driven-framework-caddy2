@@ -1,8 +1,8 @@
 path: /c/kits
 title: Kits
 interface_views:
-  - type: list
+  - component: table
+    may: [open, delete]
     name: list
-    data: {class: Kit}
-    fields: [name, mode]
-    search: [name]
+    data: {class: Kit, search: [name]}
+    slots: {columns: [name, mode]}

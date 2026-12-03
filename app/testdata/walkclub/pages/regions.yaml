@@ -1,10 +1,9 @@
 path: /c/regions
 title: Regions
 interface_views:
-  - type: list
+  - component: table
+    may: [open, add, delete]
     name: list
-    data: {class: Region}
-    fields: [name]
-    search: [name]
-    mine: true
+    data: {class: Region, search: [name], mine: true}
+    slots: {columns: [name]}
     add: {page: new-region, label: New region}

@@ -1,9 +1,9 @@
 path: /c/best-times
 title: Best Times
 interface_views:
-  - type: list
+  - component: table
+    may: [open, add, delete]
     name: list
-    data: {class: BestTime}
-    fields: [member_id, meetup_id, walk_id, time]
-    mine: true
+    data: {class: BestTime, mine: true}
+    slots: {columns: [member_id, meetup_id, walk_id, time]}
     add: {page: new-best-time, label: New best time}

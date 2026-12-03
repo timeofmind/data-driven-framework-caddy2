@@ -392,7 +392,7 @@ func TestUploadsDrivenBySchema(t *testing.T) {
 	anon := newBrowser(t, srv)
 	_, board, _ := anon.get(meetup)
 	zi, wi := strings.Index(board, "Zed"), strings.Index(board, "Wendy")
-	if !strings.Contains(board, "Best times") || zi < 0 || wi < 0 || zi > wi || !strings.Contains(board, `class="num rank">1<`) {
+	if !strings.Contains(board, "Best times") || zi < 0 || wi < 0 || zi > wi || !strings.Contains(board, `{"t":"1","cls":"num rank"`) {
 		t.Errorf("ranked board wrong (zed %d, wendy %d)", zi, wi)
 	}
 	if _, legsAnon, _ := anon.get("/api/v1/legs"); !strings.Contains(legsAnon, `"total":0`) {

@@ -1,9 +1,9 @@
 path: /c/outings
 title: Outings
 interface_views:
-  - type: list
+  - component: table
+    may: [open, add, delete]
     name: list
-    data: {class: Outing}
-    fields: [member_id, route_id, day]
-    mine: true
+    data: {class: Outing, mine: true}
+    slots: {columns: [member_id, route_id, day]}
     add: {page: new-outing, label: New outing}

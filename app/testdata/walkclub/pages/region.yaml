@@ -7,10 +7,11 @@ interface_views:
       - edit: {page: edit-region}
       - delete:
           then: {page: regions}
-  - type: list
+  - component: table
+    may: [open, add, delete]
     title: Terrains
     data: {of: terrains, limit: 50}
-    fields: [parent_id, name]
+    slots: {columns: [parent_id, name]}
     add:
       page: new-terrain
       set: {region_id: record.id}

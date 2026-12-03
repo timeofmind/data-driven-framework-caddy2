@@ -1,10 +1,9 @@
 path: /c/attendances
 title: Attendances
 interface_views:
-  - type: list
+  - component: table
+    may: [open, add, delete]
     name: list
-    data: {class: Attendance}
-    fields: [member_id, meetup_id, note]
-    search: [note]
-    mine: true
+    data: {class: Attendance, search: [note], mine: true}
+    slots: {columns: [member_id, meetup_id, note]}
     add: {page: new-attendance, label: New attendance}
