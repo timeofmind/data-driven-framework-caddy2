@@ -488,12 +488,10 @@ func (a *App) apiRecord(rq *request, rec *runtime.Record, loaded bool) map[strin
 		}
 	}
 	// A moment as an API gives it: ISO 8601, in UTC (2026-12-02T02:00:00Z).
-	if a.Reg.Moments() {
-		for _, sl := range rec.Class.AllSlots() {
-			if sl.Type == "datetime" && sl.Moment {
-				if str, ok := out[sl.Name].(string); ok && str != "" {
-					out[sl.Name] = value.ISO(str)
-				}
+	for _, sl := range rec.Class.AllSlots() {
+		if sl.Type == "datetime" {
+			if str, ok := out[sl.Name].(string); ok && str != "" {
+				out[sl.Name] = value.ISO(str)
 			}
 		}
 	}

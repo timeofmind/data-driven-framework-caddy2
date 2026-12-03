@@ -87,11 +87,7 @@ func (a *App) sweepGuests(ctx context.Context, except int64) {
 		return
 	}
 	au := a.auth.Class.Auth
-	loc := a.Reg.Location // the stamps are the app's clock (framework v0.71.3), not UTC —
-	if loc == nil || a.Reg.Moments() {
-		loc = time.UTC // — or moments, which are UTC
-	}
-	cut := time.Now().In(loc).Add(-keep).Format(timeLayout)
+	cut := time.Now().UTC().Add(-keep).Format(timeLayout) // the stamps are moments, in UTC
 	old, _ := a.auth.List(ctx, runtime.Query{Where: []runtime.Cond{{Field: au.Guest, Op: "notnull"}, {Field: "updated_at", Op: "<", Value: cut}}, Limit: 20})
 	for _, g := range old {
 		if g.ID() == except {

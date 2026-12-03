@@ -1,7 +1,6 @@
 package datadriven
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"strings"
@@ -36,42 +35,6 @@ base path included.`,
 			cmd.RunE = caddycmd.WrapCommandFuncForCobra(cmdAdminLink)
 		},
 	})
-}
-
-// caddy dd-times converts an application's stored times to moments (UTC),
-// puts them back, or lets go of what the conversion kept: an operator's
-// tool, run with no node of the application running.
-func init() {
-	caddycmd.RegisterCommand(caddycmd.Command{
-		Name:  "dd-times",
-		Usage: "convert|revert|drop --app <dir> --driver mysql|sqlite --dsn <dsn>",
-		Short: "Converts an application's stored times from its wall clock to moments in UTC",
-		Long: `An application written before moments keeps its datetimes as wall-clock times
-in its own zone. To have them be moments (kept in UTC, shown in each viewer's
-zone): stop every node of the application, run "caddy dd-times convert", write
-"times: utc" in its app.yaml, and start the nodes. "revert" puts the times
-back as they were (what was written since has no value from before); "drop"
-lets go of what the conversion kept, once the application has run on moments.
-A store converted already is refused.`,
-		CobraFunc: func(cmd *cobra.Command) {
-			cmd.Flags().String("app", "", "the application's directory (app.yaml)")
-			cmd.Flags().String("driver", "mysql", "mysql or sqlite")
-			cmd.Flags().String("dsn", "", "the store's DSN")
-			cmd.RunE = caddycmd.WrapCommandFuncForCobra(cmdTimes)
-		},
-	})
-}
-
-func cmdTimes(fl caddycmd.Flags) (int, error) {
-	if fl.NArg() != 1 || fl.String("app") == "" || fl.String("dsn") == "" {
-		return caddy.ExitCodeFailedStartup, fmt.Errorf("usage: caddy dd-times convert|revert|drop --app <dir> --driver mysql|sqlite --dsn <dsn>")
-	}
-	said, err := app.ConvertTimes(context.Background(), app.Config{AppDir: fl.String("app"), Driver: fl.String("driver"), DSN: fl.String("dsn")}, fl.Arg(0))
-	if err != nil {
-		return caddy.ExitCodeFailedStartup, err
-	}
-	fmt.Println(said)
-	return caddy.ExitCodeSuccess, nil
 }
 
 func cmdAdminLink(fl caddycmd.Flags) (int, error) {

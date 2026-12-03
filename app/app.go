@@ -225,9 +225,6 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("app.yaml timezone: %w", err)
 	}
-	if man.Times != "" && man.Times != "utc" && man.Times != "wall" {
-		return nil, fmt.Errorf("app.yaml times: %q is not utc (datetimes are moments, kept in UTC) or wall (wall clocks in the app's zone, the default)", man.Times)
-	}
 	files, err := man.ModelFiles()
 	if err != nil {
 		return nil, err
@@ -308,11 +305,6 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 			cfg.Logger.Info("added record versions", "tables", added)
 		}
 	}
-	// Whether the application's datetimes are moments (kept in UTC, shown in
-	// each viewer's zone) or wall clocks in its own zone, as they were before
-	// moments: the application says, in its manifest (times: utc). The node
-	// asks no store to know.
-	reg.UseMoments(man.Times == "utc")
 	// The settings admins stored on the Service Configuration page: the
 	// destinations that have some are opened again with them.
 	reopenStored(ctx, reg, cfg.TokenKey, cfg.Logger)
@@ -944,23 +936,6 @@ func (rq *request) ctx() context.Context {
 	return c
 }
 
-// timesAlreadyUTC names the slots the server has always written in UTC — its
-// own sessions, links and settings, and an application's reset codes: a
-// conversion of the application's times leaves them as they are.
-func timesAlreadyUTC(man *Manifest) func(class, slot string) bool {
-	reset := ""
-	if man != nil {
-		reset = man.PasswordReset.Class
-	}
-	return func(class, slot string) bool {
-		switch class + "." + slot {
-		case "FrameworkSession.expires_at", "FrameworkServiceSetting.updated_at", "FrameworkAdminLink.renewed_at":
-			return true
-		}
-		return reset != "" && class == reset && (slot == "expires_at" || slot == "used_at")
-	}
-}
-
 func (a *App) webRequest(rq *request) *webux.Request {
 	wr := &webux.Request{W: rq.w, R: rq.r, Viewer: rq.p, CSRF: rq.csrf, Base: a.cfg.BasePath, Session: rq.session}
 	if a.guestsOffered() {
@@ -1307,38 +1282,4 @@ func settleUntilDone(ctx context.Context, try func() error, log *slog.Logger, fi
 			wait = most
 		}
 	}
-}
-
-// ConvertTimes is the operator's tool behind `caddy dd-times`: it opens the
-// application at cfg — which is to have **no node running** — and converts
-// its store's datetimes from wall clocks in the application's zone to
-// moments in UTC ("convert"), puts them back as they were ("revert"), or
-// lets go of what the conversion kept ("drop"). The server's own UTC columns
-// are left as they are. After a conversion the application says times: utc
-// in its app.yaml, and its nodes are started.
-func ConvertTimes(ctx context.Context, cfg Config, what string) (string, error) {
-	cfg.NoTimers = true
-	a, err := New(ctx, cfg)
-	if err != nil {
-		return "", err
-	}
-	defer a.Close()
-	switch what {
-	case "convert":
-		rep, err := a.Reg.ConvertToMoments(ctx, timesAlreadyUTC(a.man))
-		if err != nil {
-			return "", err
-		}
-		return fmt.Sprintf("converted %d times in %d records to UTC (they were wall clocks in %s); %d were in an hour the clocks repeated (taken as the first), %d in an hour the clocks skipped (moved forward by the gap). What was there is kept in _framework_times_before. Now write `times: utc` in app.yaml and start the nodes.",
-			rep.Values, rep.Records, a.Reg.Location, rep.Twice, rep.Skipped), nil
-	case "revert":
-		n, err := a.Reg.RevertMoments(ctx)
-		if err != nil {
-			return "", err
-		}
-		return fmt.Sprintf("put back %d times as they were. Now take `times: utc` out of app.yaml and start the nodes.", n), nil
-	case "drop":
-		return "let go of what the conversion kept", a.Reg.DropTimesBefore(ctx)
-	}
-	return "", fmt.Errorf("times: %q is not convert, revert or drop", what)
 }

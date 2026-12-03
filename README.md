@@ -60,17 +60,11 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
   for it while it waited is delivered. A destination without all its settings no longer
   keeps the app from starting: it waits, parking what flows to it. See the framework's
   `docs/service-configuration.md`.
-- **Times**: an application says in its `app.yaml` whether its datetimes are moments
-  (`times: utc` — kept in UTC, shown in each viewer's zone; the framework's
-  `docs/data-model.md`, *Times*) or wall clocks in its own zone (no `times:`, as
-  applications written before moments are). A node reads that from the application's
-  files and asks no store to know. To move an older application to moments: stop every
-  node of it, run `caddy dd-times convert --app <dir> --driver mysql --dsn <dsn>` (it
-  says what it converted; what was there is kept in `_framework_times_before`, and
-  `dd-times revert` puts it back), write `times: utc` in `app.yaml`, start the nodes.
-  The API gives a moment as ISO 8601 UTC (`2026-12-02T02:00:00Z`) and reads a time
-  written without an offset in the zone the request names (`X-DD-Timezone`, or the
-  `dd_tz` cookie), else the app's.
+- **Times**: every datetime is a moment, kept in UTC and shown and typed in each
+  viewer's own zone (the framework's `docs/data-model.md`, *Times*); there is nothing to
+  configure. The API gives a moment as ISO 8601 UTC (`2026-12-02T02:00:00Z`) and reads a
+  time written without an offset in the zone the request names (`X-DD-Timezone`, or the
+  `dd_tz` cookie), else the app's `timezone` (UTC unless it names one).
 - **Data Manager** (`/admin/data`, under **Advanced** in the admin navigation, beside Service Configuration): every
   record type of the app's model with its fields (label, type, length, what the model
   says of each); a field whose values are unique opens a search, the value is looked up
