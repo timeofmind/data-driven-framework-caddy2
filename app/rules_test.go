@@ -178,8 +178,8 @@ func TestReschedule(t *testing.T) {
 	if code, _ := drag(ben, ben.csrf("/c/walks/new"), "2027-03-01"); code == http.StatusOK {
 		t.Error("only someone who may edit the walk can move it")
 	}
-	if _, cal, _ := ben.get("/calendar?month=2027-03"); strings.Contains(cal, "/_dd/grid.") || !strings.Contains(cal, "/_dd/dd.") {
-		t.Error("nothing to move, no grid script; the library is always there")
+	if _, cal, _ := ben.get("/calendar?month=2027-03"); !strings.Contains(cal, "/_dd/grid.") || !strings.Contains(cal, "/_dd/dd.") || strings.Contains(cal, "grid-hint") {
+		t.Error("the calendar component (grid.js) and the library are always there; nothing to move, no drag hint")
 	}
 }
 

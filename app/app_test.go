@@ -291,7 +291,7 @@ func TestThemeAndManifest(t *testing.T) {
 		t.Error("default stylesheet missing")
 	}
 	// The component library: its script by its plain name, its stylesheet with the static files.
-	if code, js, _ := b2.get("/_dd/components.js"); code != 200 || !strings.Contains(js, "dd.component = component") {
+	if code, js, _ := b2.get("/_dd/components.js"); code != 200 || !strings.Contains(js, "dd.components = components") {
 		t.Errorf("components.js: %d", code)
 	}
 	if code, css, _ := b2.get("/static/components.css"); code != 200 || !strings.Contains(css, "data-dd-radius") {
