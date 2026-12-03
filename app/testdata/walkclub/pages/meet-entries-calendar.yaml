@@ -4,6 +4,6 @@ interface_views:
   - type: text
     links:
       - {page: meet-entries, label: List view, style: ghost}
-  - type: calendar
-    show:
-      - {class: MeetEntry, text: "{meet.name + ' (entered)'}"}
+  - component: calendar
+    data:
+      - {class: MeetEntry, slots: {text: "{meet.name + ' (entered)'}"}}

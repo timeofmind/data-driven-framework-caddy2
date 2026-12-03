@@ -4,10 +4,10 @@ interface_views:
   - type: text
     links:
       - {page: walks, label: List view, style: ghost}
-  - type: calendar
+  - component: calendar
     live: push
-    show:
-      - {class: Walk, text: "{title + ' · ' + round(distance_km, 1) + ' km'}", drag: true}
+    data:
+      - {class: Walk, slots: {text: "{title + ' · ' + round(distance_km, 1) + ' km'}"}, may: [move]}
     add:
       page: new-walk
       set: {day: day}

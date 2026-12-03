@@ -4,8 +4,8 @@ interface_views:
   - type: text
     links:
       - {page: meetups, label: List view, style: ghost}
-  - type: calendar
-    show:
+  - component: calendar
+    data:
       - {class: Meetup}
     add:
       page: new-meetup
