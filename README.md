@@ -105,6 +105,15 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
   says the next step is the app developer's, who hooks it up by naming it in the routing
   (`<name>: {type: <kind>}`) and saying what flows to it. It then opens with the settings
   the owner stored.
+- **The services report** for whoever writes the app's routing (an app builder):
+  `caddy services --app DIR [--dsn DSN] [--json]` (or `app.Services`) lists each service
+  as Service Configuration has it — its kind; in the routing, or activated and waiting to
+  be hooked up; the classes that flow to it; the settings an admin gave (a secret's value
+  never shown); the settings the routing file gives (an admin's value for one of those is
+  not used); and the required settings neither gives. Read from the app's files and its
+  database (`--dsn`, or the variable its routing names); nothing is opened or sent. A
+  service set up on the page first is then the one the routing names, and what an admin
+  gave is not given again in the routing.
 - **Payment Checkout** (`/admin/checkout`, when the routing names a `payment` listener;
   the framework's `docs/commerce.md`): every processor that listener has (PayPal, Stripe,
   Mollie, Square, Amazon Pay, Klarna, Razorpay, Mercado Pago) is a card with a tick box,
