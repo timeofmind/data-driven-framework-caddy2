@@ -433,6 +433,8 @@ github.com/timeofmind/data-driven-framework-go v0.80.1-0.20261204175234-b6ac6ab1
 github.com/timeofmind/data-driven-framework-go v0.80.1-0.20261204175234-b6ac6ab1d673/go.mod h1:2lIFiDgd2B+3+3RG66aj1hbyLrklF63zevFHUJCZwlU=
 github.com/timeofmind/data-driven-framework-go v0.80.1-0.20261204180724-a5da58e40e3b h1:r00nDGR9OO5rjNe9eNpX1f2ftCUR95prrypHRlXkOgc=
 github.com/timeofmind/data-driven-framework-go v0.80.1-0.20261204180724-a5da58e40e3b/go.mod h1:2lIFiDgd2B+3+3RG66aj1hbyLrklF63zevFHUJCZwlU=
+github.com/timeofmind/data-driven-framework-go v0.80.1-0.20261204182013-784360688cbb h1:U6qwk7pmkc5nVB+N6ZX+UfvHk9YdaxNVo6qvorcXQmE=
+github.com/timeofmind/data-driven-framework-go v0.80.1-0.20261204182013-784360688cbb/go.mod h1:2lIFiDgd2B+3+3RG66aj1hbyLrklF63zevFHUJCZwlU=
 github.com/timeofmind/data-driven-framework-listeners v0.6.6-0.20261202225507-d6e25a179299 h1:KZnPY3kL96zH3zdxH1scqzr6b4o4Sl1f+78HiJR7lDs=
 github.com/timeofmind/data-driven-framework-listeners v0.6.6-0.20261202225507-d6e25a179299/go.mod h1:dtjAMRY0TbyaHCUES60ZJ0jL3jUvz5nksuOE1qyYXVE=
 github.com/ugorji/go/codec v0.0.0-20181204163529-d75b2dcb6bc8/go.mod h1:VFNgLljTbGfSG7qAOspJ7OScBnGdDN/yBr0sguwnwf0=
