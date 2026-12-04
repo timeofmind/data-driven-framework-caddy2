@@ -520,6 +520,12 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		return fail(err)
 	}
 	a.engine.Signer = a.signer
+	if man.Currency != "" {
+		if len(man.Currency) != 3 || strings.ToUpper(man.Currency) != man.Currency || strings.Trim(man.Currency, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") != "" {
+			return fail(fmt.Errorf("app.yaml: currency %q is not a currency's code (CAD, USD, EUR)", man.Currency))
+		}
+		a.engine.Currency = man.Currency
+	}
 	if man.MediaLibrary != "" {
 		if a.mediaLibrary, err = expr.Parse(man.MediaLibrary); err != nil {
 			return fail(fmt.Errorf("app.yaml: media_library: %w", err))

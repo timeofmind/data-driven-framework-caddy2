@@ -29,6 +29,7 @@ import (
 //	signup: {enabled: true, intro: "Shown above the sign-up form"}
 //	password_reset: {class: PasswordReset, expires: 1h}   # /forgot and /reset (see reset.go)
 //	nav: [calendar, walks, routes]   # page names in the main navigation
+//	currency: CAD                    # what money is shown in (as: money), none: dollars
 //	layout: {shell: top_bar, regions: {…}, phone: {…}}   # the declared shell (optional)
 //	uses: [contact_form, {calendar: {path: /events}}]    # the framework's components taken by reference (optional)
 type Manifest struct {
@@ -40,6 +41,9 @@ type Manifest struct {
 	Theme    string   `yaml:"theme"`
 	Mobile   string   `yaml:"mobile"`
 	Timezone string   `yaml:"timezone"`
+	// Currency is the app's currency (an ISO 4217 code: CAD), what money without
+	// a currency of its own is shown in (as: money); none is dollars.
+	Currency string `yaml:"currency"`
 	Signup   struct {
 		Enabled *bool  `yaml:"enabled"`
 		Intro   string `yaml:"intro"`

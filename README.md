@@ -336,6 +336,7 @@ pages: [pages/*.yaml]              # default
 theme: theme                       # default "theme"
 mobile: mobile                     # default "mobile": templates for a phone (see Themes)
 timezone: America/Vancouver        # "today", and the default for imports
+currency: CAD                      # what money is shown in (as: money); none: dollars
 signup: {enabled: true, intro: "Shown above the sign-up form"}
 password_reset: {class: PasswordReset, expires: 1h}   # the app's class of reset codes, and how long one works; left out: no reset
 image_hosts: [https://my-media.s3.us-east-1.amazonaws.com]   # origins pages may load pictures from besides the app's own (the CSP)
