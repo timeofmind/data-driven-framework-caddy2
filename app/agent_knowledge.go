@@ -54,7 +54,7 @@ func (a *App) agentClassNames() []string {
 		if a.auth != nil && h.Class == a.auth.Class {
 			continue
 		}
-		if _, ok := h.Scope(runtime.Query{}, nil); !ok {
+		if !h.For(nil).ReadsAny() {
 			continue // a visitor may read none of it
 		}
 		out = append(out, n)
@@ -132,11 +132,7 @@ func agentRecordLine(rec *runtime.Record) string {
 // asking the agent a question never walks a whole table, however large. more
 // says there are rows beyond those given.
 func (a *App) agentRows(ctx context.Context, h *runtime.Handle) (recs []*runtime.Record, more bool, err error) {
-	q, ok := h.Scope(runtime.Query{Limit: agentRowsPerClass + 1}, nil)
-	if !ok {
-		return nil, false, nil
-	}
-	if recs, err = h.List(ctx, q); err != nil {
+	if recs, err = h.For(nil).List(ctx, runtime.Query{Limit: agentRowsPerClass + 1}); err != nil {
 		return nil, false, err
 	}
 	if len(recs) > agentRowsPerClass {

@@ -501,11 +501,8 @@ func (a *App) pay(rq *request, rest string) error {
 	if err != nil {
 		return err
 	}
-	rec, err := h.Load(rq.ctx(), id)
+	rec, err := h.For(rq.p).Load(rq.ctx(), id) // the viewer's to read, or not found
 	if err != nil {
-		return errNotFound
-	}
-	if ok, _ := a.Reg.Readable(rq.ctx(), rec, rq.p); !ok {
 		return errNotFound
 	}
 	then := a.sameSite(q.Get("then"))

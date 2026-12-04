@@ -934,11 +934,6 @@ type request struct {
 	p       *runtime.Principal
 	csrf    string
 	session string // the session's hash, for fetch tokens
-	handle  *runtime.Handle
-	id      int64
-	// read, held: the version a client says it read (If-Match), and the
-	// version the record is held at; 0 when the client said none.
-	read, held int64
 }
 
 // ctx is the request's context: what is written through it without a zone

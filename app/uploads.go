@@ -61,7 +61,7 @@ func (a *App) uploadView(wr *webux.Request, c *model.Class) (any, error) {
 		return nil, errNotFound
 	}
 	rq := &request{app: a, w: wr.W, r: wr.R, p: wr.Viewer, csrf: wr.CSRF}
-	if !runtime.CanCreate(c, rq.p) {
+	if h, err := a.Reg.Class(c.Name); err != nil || !h.For(rq.p).MayCreate() {
 		return nil, errForbidden
 	}
 	results, err := a.handleUpload(rq)

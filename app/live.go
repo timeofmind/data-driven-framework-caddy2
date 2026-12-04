@@ -414,8 +414,11 @@ func (m *liveMemo) readable(ctx context.Context, reg *runtime.Registry, p *runti
 		return e.ok
 	}
 	m.mu.Unlock()
-	ok, err := reg.Readable(ctx, rec, p)
-	ok = ok && err == nil
+	ok := false
+	if h, err := reg.Class(rec.Class.Name); err == nil {
+		may, err := h.For(p).MayRead(ctx, rec)
+		ok = may && err == nil
+	}
 	m.mu.Lock()
 	m.read[k] = memoEntry{ok: ok, at: now}
 	m.mu.Unlock()
