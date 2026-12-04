@@ -1,12 +1,11 @@
-# The routes as a conversation (style: thread): one item per row, the first
-# field as the viewer's own line, the rest as replies — the presentation a
-# chat (a question and its answer) is drawn with.
+# The routes as a conversation (component: thread): one message per row, its
+# reply on the other side — the presentation a chat (a question and its
+# answer) is drawn with.
 path: /c/routes/thread
 title: Routes, as a thread
 interface_views:
-  - type: list
+  - component: thread
     name: thread
-    style: thread
     data: {class: Route}
-    fields: [name, distance_km, visibility]
+    slots: {text: name, reply: distance_km, status: visibility}
     live: push

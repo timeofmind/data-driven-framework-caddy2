@@ -12,9 +12,9 @@ import (
 	"github.com/timeofmind/data-driven-framework-go/runtime"
 )
 
-// A list with style: thread is drawn as a conversation: one item per row
-// carrying the id and the row's flags, the first field as the viewer's own
-// line, the rest as replies — each line named by data-dd-field.
+// A thread (component: thread) is drawn by the browser from its data: each row
+// with its id, its flags (the status slot's enum, for the stylesheet) and its
+// values, each column with the slot it fills; the server sends a plain list.
 func TestThreadPresentation(t *testing.T) {
 	_, srv := newTestApp(t)
 	ann := newBrowser(t, srv)
@@ -26,12 +26,12 @@ func TestThreadPresentation(t *testing.T) {
 		t.Fatalf("thread page: %d", code)
 	}
 	for _, want := range []string{
-		`<section class="view list thread" data-view="thread" data-dd-push>`,
-		`<ol class="thread">`,
-		`<li data-dd-id="` + id + `" data-dd-visibility="private" data-dd-values="{`, // the row's typed values (framework v0.74.0)
-		`<p class="mine" data-dd-field="name">`,
-		`<p class="theirs num" data-dd-field="distance_km">`,
-		`<p class="theirs" data-dd-field="visibility"><span class="tag tag-private">`,
+		`<section class="view list" data-view="thread" data-dd-push>`,
+		`data-dd-c="thread"`,
+		`"slot":"text"`, `"slot":"reply"`, `"slot":"status"`,
+		`{"id":` + id + `,`,
+		`"flags":{"visibility":"private"}`,
+		`<ul class="list-plain"><li>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("thread page lacks %q\n%s", want, body)

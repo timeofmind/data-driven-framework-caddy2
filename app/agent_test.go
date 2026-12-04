@@ -64,7 +64,7 @@ routes:
 	os.WriteFile(filepath.Join(dir, "pages", "_support.yaml"), []byte(`
 shared: true
 interface_views:
-  - {type: list, name: conversation, style: thread, data: {class: Question, where: "member_id == viewer.id"}, fields: [question, response], when: "viewer != null"}
+  - {component: thread, name: conversation, data: {class: Question, where: "member_id == viewer.id"}, slots: {text: question, reply: response}, when: "viewer != null"}
   - {type: form, name: ask, creates: Question, fields: [question]}
 `), 0o644)
 	a, srv := newTestAppAt(t, dir)

@@ -622,6 +622,10 @@ func TestLookVocabulary(t *testing.T) {
 				Type   string
 				Styles []struct{ Name string }
 			} `json:"view_types"`
+			Components []struct {
+				Name   string
+				Styles []struct{ Name string }
+			}
 			Items []struct{ Kind string }
 		}
 	}
@@ -634,7 +638,12 @@ func TestLookVocabulary(t *testing.T) {
 			styles[v.Type+"/"+s.Name] = true
 		}
 	}
-	if !styles["stat/ring"] || !styles["list/thread"] || len(out.Data.Items) == 0 {
+	for _, c := range out.Data.Components {
+		for _, s := range c.Styles {
+			styles[c.Name+"/"+s.Name] = true
+		}
+	}
+	if !styles["stat/ring"] || !styles["thread/tail"] || !styles["cards/tiles"] || len(out.Data.Items) == 0 {
 		t.Fatalf("the vocabulary: %v, %d items", styles, len(out.Data.Items))
 	}
 }
