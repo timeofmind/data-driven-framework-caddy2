@@ -643,7 +643,7 @@ func TestLookVocabulary(t *testing.T) {
 			styles[c.Name+"/"+s.Name] = true
 		}
 	}
-	if !styles["stat/ring"] || !styles["thread/tail"] || !styles["cards/tiles"] || len(out.Data.Items) == 0 {
+	if !styles["text/hero"] || !styles["thread/tail"] || !styles["cards/tiles"] || len(out.Data.Items) == 0 {
 		t.Fatalf("the vocabulary: %v, %d items", styles, len(out.Data.Items))
 	}
 }
