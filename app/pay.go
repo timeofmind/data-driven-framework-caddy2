@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/timeofmind/data-driven-framework-caddy2/app/recordsapi"
 	"github.com/timeofmind/data-driven-framework-go/generator"
 	"github.com/timeofmind/data-driven-framework-go/listener"
 	"github.com/timeofmind/data-driven-framework-go/model"
@@ -580,7 +581,7 @@ func (a *App) approvePayment(rq *request, rec *runtime.Record, q url.Values) err
 	if prov, _ := rec.Get("provider").(string); payment.IsOffline(prov) {
 		return nil
 	}
-	if owner := ownerOf(rec.Class); owner != "" && rec.Int(owner) != rq.p.ID && !rq.p.Admin {
+	if owner := recordsapi.OwnerOf(rec.Class); owner != "" && rec.Int(owner) != rq.p.ID && !rq.p.Admin {
 		return fmt.Errorf("not the payer's payment")
 	}
 	rec.Values["status"] = "approved"

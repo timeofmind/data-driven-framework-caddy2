@@ -1,7 +1,6 @@
 package app
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"github.com/timeofmind/data-driven-framework-go/changelog"
@@ -10,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/timeofmind/data-driven-framework-caddy2/app/recordsapi"
 	"github.com/timeofmind/data-driven-framework-go/generator"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
 	"github.com/timeofmind/data-driven-framework-go/ux"
@@ -155,10 +155,15 @@ func (a *App) apiRoute(rq *request, parts []string) error {
 			}
 		}
 		// From here the class's records are reached as the viewer may read
-		// and change them, and no other way: the records' API is handed
-		// that, and neither the registry nor the handle (api_records.go).
-		ra := &recordAPI{recs: h.For(rq.p), ctx: rq.ctx(), w: rq.w, r: rq.r, save: a.engine.Save}
-		return ra.serve(m, parts[1:])
+		// and change them, and no other way: the records' API is a package
+		// that is handed that, and cannot name the registry or a handle.
+		ra := &recordsapi.API{Records: h.For(rq.p), Ctx: rq.ctx(), W: rq.w, R: rq.r, Save: a.engine.Save}
+		err := ra.Serve(m, parts[1:])
+		var re *recordsapi.Error
+		if errors.As(err, &re) {
+			return &httpError{status: re.Status, msg: re.Msg, fields: re.Fields}
+		}
+		return err
 	}
 	return errNotFound
 }
@@ -205,17 +210,6 @@ func (a *App) apiError(rq *request, err error) {
 	writeJSON(rq, he.status, body)
 }
 
-func writeJSON(rq *request, status int, v any) error { return writeJSONTo(rq.w, status, v) }
-
-func writeJSONTo(w http.ResponseWriter, status int, v any) error {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(true)
-	if err := enc.Encode(v); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	w.Write(buf.Bytes())
-	return nil
+func writeJSON(rq *request, status int, v any) error {
+	return recordsapi.WriteJSON(rq.w, status, v)
 }

@@ -1,6 +1,20 @@
-package app
+// Package recordsapi serves a class's records as JSON to one viewer: a list,
+// a record, a save, a delete.
+//
+// It is a package of its own so that it cannot go round the access rules.
+// All it is given is the class's records as the viewer may read and change
+// them (runtime.Handle.For): the rules are applied there, to every read and
+// every write, and it gives out nothing that is not under them. The
+// application, its registry and its handles are in a package this one does
+// not import — and cannot, since that package imports this one — so nothing
+// here can name them: a way past the rules does not compile. A route over
+// records is written here, and is under the rules by being here; one that
+// needs more than the guarded records offer has it added to them
+// (runtime/guarded.go).
+package recordsapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,38 +29,48 @@ import (
 	"github.com/timeofmind/data-driven-framework-go/value"
 )
 
-// recordAPI serves one class's records as JSON to one viewer: a list, a
-// record, a save, a delete.
-//
-// What it holds is all it can reach. recs is the class's records as the
-// viewer may read and change them (runtime.Handle.For): the access rules are
-// applied there, to every read and every write, and it gives out nothing
-// that is not under them. There is no application, no registry and no bare
-// handle here — nothing in this file can get at a record another way
-// (api_boundary_test.go holds it to that). A new route over records is
-// written here, and is under the rules by being here.
-type recordAPI struct {
-	recs *runtime.Guarded
-	ctx  context.Context
-	w    http.ResponseWriter
-	r    *http.Request
-	// save is the page engine's save for a viewer (the owner filled in,
-	// every link one the viewer may make), itself through the same rules.
-	save func(ctx context.Context, p *runtime.Principal, rec *runtime.Record) error
+// Error is a request refused: the status to answer with, what to say, and
+// the fields at fault.
+type Error struct {
+	Status int
+	Msg    string
+	Fields runtime.FieldErrors
 }
 
-// serve answers a request for the class's records (rest empty) or one of
+func (e *Error) Error() string { return e.Msg }
+
+func errStatus(status int, msg string) error { return &Error{Status: status, Msg: msg} }
+
+var (
+	errNotFound  = errStatus(http.StatusNotFound, "Not found")
+	errForbidden = errStatus(http.StatusForbidden, "You don't have permission to do that")
+)
+
+// API answers one request for one class's records.
+type API struct {
+	// Records are the class's records as the viewer may read and change
+	// them: the only way to them there is here.
+	Records *runtime.Guarded
+	Ctx     context.Context
+	W       http.ResponseWriter
+	R       *http.Request
+	// Save is the page engine's save for a viewer (the owner filled in,
+	// every link one the viewer may make), itself through the same rules.
+	Save func(ctx context.Context, p *runtime.Principal, rec *runtime.Record) error
+}
+
+// Serve answers a request for the class's records (rest empty) or one of
 // them (rest: its id).
-func (ra *recordAPI) serve(method string, rest []string) error {
+func (ra *API) Serve(method string, rest []string) error {
 	if len(rest) == 0 {
 		switch method {
 		case http.MethodGet:
 			return ra.list()
 		case http.MethodPost:
-			if !ra.recs.MayCreate() {
+			if !ra.Records.MayCreate() {
 				return errForbidden
 			}
-			return ra.write(ra.recs.New(nil), http.StatusCreated, 0, 0)
+			return ra.write(ra.Records.New(nil), http.StatusCreated, 0, 0)
 		}
 		return errStatus(http.StatusMethodNotAllowed, "method not allowed")
 	}
@@ -56,25 +80,25 @@ func (ra *recordAPI) serve(method string, rest []string) error {
 	}
 	// 404 when it doesn't exist or the viewer may not read it: a private
 	// record's existence is not revealed.
-	rec, err := ra.recs.Load(ra.ctx, id)
+	rec, err := ra.Records.Load(ra.Ctx, id)
 	if err != nil {
 		return err
 	}
-	ra.recs.LoadLinks(ra.ctx, rec)
+	ra.Records.LoadLinks(ra.Ctx, rec)
 	switch method {
 	case http.MethodGet:
 		if rec.Version != 0 {
-			ra.w.Header().Set("ETag", fmt.Sprintf("\"%d\"", rec.Version))
+			ra.W.Header().Set("ETag", fmt.Sprintf("\"%d\"", rec.Version))
 		}
-		return writeJSONTo(ra.w, http.StatusOK, ra.record(rec, false))
+		return WriteJSON(ra.W, http.StatusOK, ra.record(rec, false))
 	case http.MethodPut, http.MethodPatch:
-		if ok, _ := ra.recs.MayWrite(ra.ctx, rec); !ok {
+		if ok, _ := ra.Records.MayWrite(ra.Ctx, rec); !ok {
 			return errForbidden
 		}
 		// If-Match: the version the client read; a field changed since
 		// by someone else is a conflict.
 		var read, held int64
-		if im := strings.Trim(ra.r.Header.Get("If-Match"), "\" "); im != "" {
+		if im := strings.Trim(ra.R.Header.Get("If-Match"), "\" "); im != "" {
 			if v, err := strconv.ParseInt(im, 10, 64); err == nil {
 				read, held = v, rec.Version
 				rec.Version = v
@@ -82,7 +106,7 @@ func (ra *recordAPI) serve(method string, rest []string) error {
 		}
 		return ra.write(rec, http.StatusOK, read, held)
 	case http.MethodDelete:
-		if err := ra.recs.Delete(ra.ctx, rec.ID()); err != nil {
+		if err := ra.Records.Delete(ra.Ctx, rec.ID()); err != nil {
 			if errors.Is(err, runtime.ErrDenied) {
 				return errForbidden
 			}
@@ -92,7 +116,7 @@ func (ra *recordAPI) serve(method string, rest []string) error {
 			}
 			return errStatus(http.StatusConflict, "cannot delete: other records depend on it")
 		}
-		ra.w.WriteHeader(http.StatusNoContent)
+		ra.W.WriteHeader(http.StatusNoContent)
 		return nil
 	}
 	return errStatus(http.StatusMethodNotAllowed, "method not allowed")
@@ -102,9 +126,9 @@ func (ra *recordAPI) serve(method string, rest []string) error {
 // enums, booleans, dates and links; q searches the title field; mine=1 the
 // viewer's own; order=field [asc|desc]. They narrow what is asked for; what
 // the viewer may read of it is the records' own to say.
-func (ra *recordAPI) query() (runtime.Query, error) {
-	c, p := ra.recs.Class(), ra.recs.Principal()
-	vals := ra.r.URL.Query()
+func (ra *API) query() (runtime.Query, error) {
+	c, p := ra.Records.Class(), ra.Records.Principal()
+	vals := ra.R.URL.Query()
 	var q runtime.Query
 	for key, vs := range vals {
 		if len(vs) == 0 || vs[0] == "" {
@@ -156,7 +180,7 @@ func (ra *recordAPI) query() (runtime.Query, error) {
 		if p == nil {
 			return q, errStatus(http.StatusUnauthorized, "sign in required")
 		}
-		if o := ownerOf(c); o != "" {
+		if o := OwnerOf(c); o != "" {
 			q.Where = append(q.Where, runtime.Eq(o, p.ID))
 		}
 	}
@@ -168,57 +192,58 @@ func (ra *recordAPI) query() (runtime.Query, error) {
 	return q, nil
 }
 
-func ownerOf(c *model.Class) string {
+// OwnerOf is the slot that says who owns a record of the class ("": none).
+func OwnerOf(c *model.Class) string {
 	if c.Access == nil {
 		return ""
 	}
 	return c.Access.Owner
 }
 
-func (ra *recordAPI) list() error {
+func (ra *API) list() error {
 	q, err := ra.query()
 	if err != nil {
 		return err
 	}
-	if !ra.recs.ReadsAny() {
-		if ra.recs.Principal() == nil {
+	if !ra.Records.ReadsAny() {
+		if ra.Records.Principal() == nil {
 			return errStatus(http.StatusUnauthorized, "sign in required")
 		}
 		return errForbidden
 	}
-	total, err := ra.recs.Count(ra.ctx, q)
+	total, err := ra.Records.Count(ra.Ctx, q)
 	if err != nil {
 		return err
 	}
-	pageNo, _ := strconv.Atoi(ra.r.URL.Query().Get("page"))
-	per, _ := strconv.Atoi(ra.r.URL.Query().Get("per_page"))
+	pageNo, _ := strconv.Atoi(ra.R.URL.Query().Get("page"))
+	per, _ := strconv.Atoi(ra.R.URL.Query().Get("per_page"))
 	pageNo = max(pageNo, 1)
 	if per <= 0 || per > 200 {
 		per = 20
 	}
 	q.Limit, q.Offset = per, (pageNo-1)*per
-	recs, err := ra.recs.List(ra.ctx, q)
+	recs, err := ra.Records.List(ra.Ctx, q)
 	if err != nil {
 		return err
 	}
-	if len(ra.recs.Class().Computed) > 0 {
-		ra.recs.LoadLinks(ra.ctx, recs...) // the counts the computed values read, grouped for the page
+	if len(ra.Records.Class().Computed) > 0 {
+		ra.Records.LoadLinks(ra.Ctx, recs...) // the counts the computed values read, grouped for the page
 	}
 	data := make([]map[string]any, len(recs))
 	for i, r := range recs {
 		data[i] = ra.record(r, true)
 	}
-	return writeJSONTo(ra.w, http.StatusOK, map[string]any{"data": data, "total": total, "page": pageNo, "per_page": per})
+	return WriteJSON(ra.W, http.StatusOK, map[string]any{"data": data, "total": total, "page": pageNo, "per_page": per})
 }
 
 // write saves rec from the request's body: a new record (the viewer may
 // create one), or one the viewer may write. read and held: the version the
 // client says it read (If-Match) and the version the record is held at; 0
 // when the client said none.
-func (ra *recordAPI) write(rec *runtime.Record, status int, read, held int64) error {
-	c, p := ra.recs.Class(), ra.recs.Principal()
+func (ra *API) write(rec *runtime.Record, status int, read, held int64) error {
+	c, p := ra.Records.Class(), ra.Records.Principal()
 	var in map[string]any
-	dec := json.NewDecoder(http.MaxBytesReader(ra.w, ra.r.Body, 1<<20))
+	dec := json.NewDecoder(http.MaxBytesReader(ra.W, ra.R.Body, 1<<20))
 	dec.UseNumber()
 	if err := dec.Decode(&in); err != nil {
 		return errStatus(http.StatusBadRequest, "body must be a JSON object")
@@ -231,17 +256,17 @@ func (ra *recordAPI) write(rec *runtime.Record, status int, read, held int64) er
 		if pw, _ := in[c.Auth.Password].(string); pw != "" && rec.Persisted() && !p.Admin {
 			cur, _ := in["current_password"].(string)
 			if !runtime.CheckPassword(rec, c.Auth.Password, cur) {
-				return &httpError{status: http.StatusUnprocessableEntity, msg: "validation failed",
-					fields: runtime.FieldErrors{"current_password": "doesn't match your current password"}}
+				return &Error{Status: http.StatusUnprocessableEntity, Msg: "validation failed",
+					Fields: runtime.FieldErrors{"current_password": "doesn't match your current password"}}
 			}
 		}
 	}
-	role := ra.recs.WriterRole(ra.ctx, rec)
+	role := ra.Records.WriterRole(ra.Ctx, rec)
 	// A party creating the record names its owner (access: party_creates);
 	// Assign then takes only the owner, the party and write: party fields.
-	if !ra.recs.PartyCreating(ra.ctx, rec, in) {
+	if !ra.Records.PartyCreating(ra.Ctx, rec, in) {
 		for k := range in {
-			if s := c.Slot(k); s == nil || s.APIReadOnly || !runtime.SlotSettable(rec, s, role) || k == ownerOf(c) {
+			if s := c.Slot(k); s == nil || s.APIReadOnly || !runtime.SlotSettable(rec, s, role) || k == OwnerOf(c) {
 				delete(in, k) // read-only (and api_read_only), admin- or party-only (for others), unknown and owner fields are ignored, as in forms
 			}
 		}
@@ -253,7 +278,7 @@ func (ra *recordAPI) write(rec *runtime.Record, status int, read, held int64) er
 	// that read 4, added one and sent 5 would be told so though another had
 	// already made it 5.)
 	if read != 0 && read != held {
-		if changed, known, tracked := ra.recs.ChangedSince(rec.ID(), read); tracked {
+		if changed, known, tracked := ra.Records.ChangedSince(rec.ID(), read); tracked {
 			fields := runtime.FieldErrors{}
 			for k := range in {
 				if c.Slot(k) == nil {
@@ -264,14 +289,14 @@ func (ra *recordAPI) write(rec *runtime.Record, status int, read, held int64) er
 				}
 			}
 			if len(fields) > 0 {
-				return &httpError{status: http.StatusConflict, msg: "the record was changed by someone else", fields: fields}
+				return &Error{Status: http.StatusConflict, Msg: "the record was changed by someone else", Fields: fields}
 			}
 		}
 	}
-	if errs := ra.recs.Assign(ra.ctx, rec, in, ownerOf(c)); errs != nil {
-		return &httpError{status: http.StatusUnprocessableEntity, msg: "validation failed", fields: errs}
+	if errs := ra.Records.Assign(ra.Ctx, rec, in, OwnerOf(c)); errs != nil {
+		return &Error{Status: http.StatusUnprocessableEntity, Msg: "validation failed", Fields: errs}
 	}
-	if err := ra.save(ra.ctx, p, rec); err != nil {
+	if err := ra.Save(ra.Ctx, p, rec); err != nil {
 		if errors.Is(err, ux.ErrForbidden) {
 			return errForbidden
 		}
@@ -281,15 +306,15 @@ func (ra *recordAPI) write(rec *runtime.Record, status int, read, held int64) er
 			for _, f := range conflict.Fields {
 				fields[f] = "changed by someone else since the version you read"
 			}
-			return &httpError{status: http.StatusConflict, msg: "the record was changed by someone else", fields: fields}
+			return &Error{Status: http.StatusConflict, Msg: "the record was changed by someone else", Fields: fields}
 		}
 		var fe runtime.FieldErrors
 		if errors.As(err, &fe) {
-			return &httpError{status: http.StatusUnprocessableEntity, msg: ux.GeneralError(fe), fields: fe}
+			return &Error{Status: http.StatusUnprocessableEntity, Msg: ux.GeneralError(fe), Fields: fe}
 		}
 		return err
 	}
-	return writeJSONTo(ra.w, status, ra.record(rec, false))
+	return WriteJSON(ra.W, status, ra.record(rec, false))
 }
 
 // record is a record as the API answers it: the slots the viewer may see,
@@ -297,12 +322,12 @@ func (ra *recordAPI) write(rec *runtime.Record, status int, read, held int64) er
 // kept from them), worked out as a page would show them, and _version, the
 // record's version, for a client to hand back as _seen. loaded: the record's
 // links and counts are loaded already (a list loads them at once).
-func (ra *recordAPI) record(rec *runtime.Record, loaded bool) map[string]any {
-	p := ra.recs.Principal()
+func (ra *API) record(rec *runtime.Record, loaded bool) map[string]any {
+	p := ra.Records.Principal()
 	out := rec.PublicFor(p)
 	if len(rec.Class.Computed) > 0 {
 		if !loaded {
-			ra.recs.LoadLinks(ra.ctx, rec)
+			ra.Records.LoadLinks(ra.Ctx, rec)
 		}
 		for k, v := range runtime.ComputedFor(rec, p) {
 			if _, slot := out[k]; !slot {
@@ -354,4 +379,18 @@ func containsString(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// WriteJSON answers with v as JSON.
+func WriteJSON(w http.ResponseWriter, status int, v any) error {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(true)
+	if err := enc.Encode(v); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	w.Write(buf.Bytes())
+	return nil
 }
