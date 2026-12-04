@@ -1,0 +1,6 @@
+name: "Counters"
+tagline: "A load test: counters that many clients add one to, through every node."
+model: [model/*.yaml]
+pages: [pages/*.yaml]
+signup:
+  enabled: true

@@ -1,0 +1,4 @@
+listeners:
+  db: {type: sqlite, dsn_env: FIVE_DB}
+routes:
+  default: {source: db, flows_to: [db]}

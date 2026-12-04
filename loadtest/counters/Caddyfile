@@ -1,0 +1,27 @@
+# One node of the five-node counters app (nodes.sh starts five of these).
+{
+	admin off
+	auto_https off
+}
+http://:{$FIVE_PORT} {
+	bind 127.0.0.1
+	datadriven {
+		app            {$FIVE_APP}
+		database       sqlite {$FIVE_DB}
+		secure_cookies off
+		token_key_file {$FIVE_WORK}/token.key
+		change_log     {$FIVE_WORK}/data/{$FIVE_NODE}/changelog
+		cluster {
+			self   {$FIVE_NODE}
+			listen 127.0.0.1:{$FIVE_LINK}
+			node n1 127.0.0.1:19201
+			node n2 127.0.0.1:19202
+			node n3 127.0.0.1:19203
+			node n4 127.0.0.1:19204
+			node n5 127.0.0.1:19205
+			certs  {$FIVE_WORK}/certs
+			replicas 3
+		}
+	}
+	respond 404
+}

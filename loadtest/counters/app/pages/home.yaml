@@ -1,0 +1,5 @@
+path: /
+title: Counters
+interface_views:
+  - type: text
+    text: "Counters under load."

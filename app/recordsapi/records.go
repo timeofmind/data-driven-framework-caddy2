@@ -278,7 +278,7 @@ func (ra *API) write(rec *runtime.Record, status int, read, held int64) error {
 	// that read 4, added one and sent 5 would be told so though another had
 	// already made it 5.)
 	if read != 0 && read != held {
-		if changed, known, tracked := ra.Records.ChangedSince(rec.ID(), read); tracked {
+		if changed, known, tracked := ra.Records.ChangedBetween(rec.ID(), read, held); tracked {
 			fields := runtime.FieldErrors{}
 			for k := range in {
 				if c.Slot(k) == nil {
