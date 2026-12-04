@@ -13,6 +13,9 @@ on:
 permissions:
   contents: read
 
+env:
+  GOPRIVATE: github.com/timeofmind/*
+
 jobs:
   pinned:
     name: with the pinned framework
@@ -23,6 +26,15 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: reach the private repositories
+        env:
+          TOKEN: ${{ secrets.TIMEOFMIND_READ_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::error::No TIMEOFMIND_READ_TOKEN secret: this repository's modules are in private repositories, and cannot be fetched without it. Add one (Settings, Secrets and variables, Actions): a token that may read the timeofmind repositories."
+            exit 1
+          fi
+          git config --global url."https://x-access-token:${TOKEN}@github.com/timeofmind/".insteadOf "https://github.com/timeofmind/"
       - run: go vet ./...
       - run: go test -timeout 20m ./...
 
@@ -38,10 +50,20 @@ jobs:
         with:
           repository: timeofmind/data-driven-framework-go
           path: framework
+          token: ${{ secrets.TIMEOFMIND_READ_TOKEN }}
       - uses: actions/setup-go@v5
         with:
           go-version-file: handler/go.mod
           cache-dependency-path: handler/go.sum
+      - name: reach the private repositories
+        env:
+          TOKEN: ${{ secrets.TIMEOFMIND_READ_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::error::No TIMEOFMIND_READ_TOKEN secret: this repository's modules are in private repositories, and cannot be fetched without it. Add one (Settings, Secrets and variables, Actions): a token that may read the timeofmind repositories."
+            exit 1
+          fi
+          git config --global url."https://x-access-token:${TOKEN}@github.com/timeofmind/".insteadOf "https://github.com/timeofmind/"
       - run: go work init ./handler ./framework
       - run: go vet ./...
         working-directory: handler
