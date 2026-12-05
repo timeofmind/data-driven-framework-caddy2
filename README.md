@@ -251,6 +251,12 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
   the browser carries — so a page or API read a load balancer sends to the other node is
   never older than the browser's last write; the JSON API also takes `_seen` and answers
   `_version` / `X-DD-Version`.
+- **A change the database refuses for good** (a safety net: a value it will not take, a
+  statement past its time limit three times) is let go by the framework after the save
+  was answered; the browser that made it — known by its CSRF token's hash, signed in or
+  not (`runtime.WithBy`) — is told on its next page by a `dd_refused` cookie, shown once
+  as a red banner across the top of the window: *The 'events' record could not be
+  stored.* (`app/refused.go`).
 - **Shops**: a shipping listener's quotes, the processors' test mode (`mode: test`: a
   payment is captured at once and nothing is charged), receipts by mail on an update, and
   the cart library served at `/_dd/cart.js`. See the framework's `docs/shop-library.md`.

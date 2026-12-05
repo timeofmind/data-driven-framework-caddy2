@@ -978,6 +978,7 @@ var (
 func (a *App) wrap(rq *request, fn func(*request) error) {
 	a.resolveSession(rq)
 	a.ensureCSRF(rq)
+	a.byBrowser(rq)
 	if rq.r.Method == http.MethodPost && !a.fetchTokenOK(rq) && !a.checkCSRF(rq, rq.r.PostFormValue("_csrf")) {
 		if rq.r.PostFormValue("_json") == "1" {
 			writeJSON(rq, http.StatusForbidden, runtime.ErrorJSON(runtime.FailureForStatus(http.StatusForbidden, "Your page expired. Reload it and try again.", nil)))
