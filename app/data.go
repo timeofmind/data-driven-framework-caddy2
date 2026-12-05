@@ -57,5 +57,6 @@ func (a *App) dataAdmin(rq *request) error {
 			classes = append(classes, c)
 		}
 	}
-	return a.site.DataManager(a.webRequest(rq), a.dataPath, classes)
+	// the tool asks the section's authority again itself: it is not this check alone that keeps it
+	return a.site.DataManager(a.webRequest(rq), a.dataPath, classes, a.sectionLevel(a.dataPath))
 }
