@@ -63,6 +63,7 @@ routes:
 	os.WriteFile(filepath.Join(dir, "llm", "support.yaml"), []byte("system: \"You are the club's desk.\"\nprompt: \"<question>{{.record.question}}</question>\"\n"), 0o644)
 	os.WriteFile(filepath.Join(dir, "pages", "_support.yaml"), []byte(`
 shared: true
+place: support
 interface_views:
   - {component: thread, name: conversation, data: {class: Question, where: "member_id == viewer.id"}, slots: {text: question, reply: response}, when: "viewer != null"}
   - {type: form, name: ask, creates: Question, fields: [question]}
