@@ -1,11 +1,9 @@
 package app
 
 import (
-	"errors"
 	"net/http"
-	"regexp"
 	"sort"
-	"strings"
+	"strconv"
 
 	"github.com/timeofmind/data-driven-framework-go/listener"
 	"github.com/timeofmind/data-driven-framework-go/routing"
@@ -14,21 +12,49 @@ import (
 
 // Services an owner activates (Service Configuration's "Unused services").
 //
-// Every public kind of service the server was built with can be activated
-// for the app under a name of the owner's own — the same kind more than
-// once, under different names (a mail service for receipts, another for a
-// newsletter). Activating one keeps its name and kind with the app's other
+// Every public kind of service the server was built with that has something
+// to be given (a key, an address) can be activated for the app — the same
+// kind more than once (a mail service for receipts, another for a
+// newsletter). The owner is not asked to name it: a name is an arbitrary
+// string to them, so the server gives one — the kind's own (mail), then
+// mail_2, mail_3 (activatedName). Activating one keeps its name and kind with the app's other
 // stored settings, where every node of the app reads them; it then has its
 // card, and is given its keys and whatever else it takes.
 //
 // Nothing is sent to an activated service, and it is not part of the
 // running app: what data goes to it is the app developer's to say — in the
-// model and the routing, where the service is named as the owner named it.
+// model and the routing, where the service is named as it was activated.
 // From then it is a service of the routing like any other, and the settings
 // the owner stored under that name are the ones it opens with.
 const activatedSettings = "_services" // setting: the service's name; value: its kind (a listener type)
 
-var serviceName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,29}$`)
+// activatedName is the name a newly activated service of a kind is given:
+// the kind's, or the first of <kind>_2, <kind>_3 … the app has no service by.
+func (a *App) activatedName(typ string) string {
+	name := typ
+	for n := 2; ; n++ {
+		if _, _, taken := a.serviceCfg(name); !taken {
+			return name
+		}
+		name = typ + "_" + strconv.Itoa(n)
+	}
+}
+
+// givenByAnOwner reports whether a kind of service has anything an owner
+// gives it before it runs: a setting it does not open without, or providers
+// to choose. One with neither (a fetcher of pictures) has nothing to
+// activate in advance, and its card nothing to fill in.
+func givenByAnOwner(info listener.Info) bool {
+	if len(info.Providers) > 0 {
+		return true
+	}
+	for _, s := range info.Settings {
+		if s.Required && !s.Operator {
+			return true
+		}
+	}
+	return false
+}
 
 func (a *App) setActivated(v map[string]string) {
 	out := make(map[string]string, len(v))
@@ -101,11 +127,11 @@ func (a *App) serviceProblem(cfg listener.Config, routed bool, stored map[string
 	return nil
 }
 
-type unusedView struct{ Type, Summary, Suggest string }
+type unusedView struct{ Type, Summary string }
 
-// unusedKinds are the kinds of service the server offers, by name. One the
-// app has already is offered all the same: it can be activated again under
-// another name.
+// unusedKinds are the kinds of service the server offers that an owner has
+// something to give, by name. One the app has already is offered all the
+// same: it can be activated again.
 func (a *App) unusedKinds() []unusedView {
 	var out []unusedView
 	seen := map[string]bool{}
@@ -116,8 +142,11 @@ func (a *App) unusedKinds() []unusedView {
 		if info.Private || info.Planned || seen[info.Summary] || info.Summary == "" {
 			continue // an operator's, not built yet, or another name of one listed (smtp, mail)
 		}
+		if !givenByAnOwner(info) {
+			continue // nothing to configure: nothing to activate in advance
+		}
 		seen[info.Summary] = true
-		out = append(out, unusedView{Type: typ, Summary: info.Summary, Suggest: typ})
+		out = append(out, unusedView{Type: typ, Summary: info.Summary})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Type < out[j].Type })
 	return out
@@ -131,7 +160,7 @@ func (a *App) serviceChoice(rq *request) (handled bool, anchor, msg string, err 
 	ctx := rq.ctx()
 	switch f.Get("op") {
 	case "activate":
-		typ, name := f.Get("type"), strings.TrimSpace(f.Get("name"))
+		typ := f.Get("type")
 		ok := false
 		for _, k := range a.unusedKinds() {
 			ok = ok || k.Type == typ
@@ -139,12 +168,7 @@ func (a *App) serviceChoice(rq *request) (handled bool, anchor, msg string, err 
 		if !ok {
 			return true, "", "", errStatus(http.StatusBadRequest, "That is not a service this server offers")
 		}
-		if !serviceName.MatchString(name) {
-			return true, "", "", errors.New("name the service with lower-case letters, digits, - and _, starting with a letter (30 at most)")
-		}
-		if _, _, taken := a.serviceCfg(name); taken {
-			return true, "", "", errors.New("the app already has a service named " + name + ": choose another name")
-		}
+		name := a.activatedName(typ)
 		if err := a.storeSetting(ctx, rq.p.ID, activatedSettings, name, typ, false); err != nil {
 			return true, "", "", err
 		}

@@ -551,8 +551,8 @@ func TestServiceSaveOpensWithLog(t *testing.T) {
 }
 
 // A kind of service the server offers is under Unused services. An owner
-// activates one under a name of their own — the same kind twice, under two
-// names — and gives it its keys in advance; nothing is sent to it, and the
+// activates one — the same kind twice, each named by the server (the kind,
+// then <kind>_2) — and gives it its keys in advance; nothing is sent to it, and the
 // page says the next step is the app developer's. Hooked up under that name
 // in the routing, it opens with the settings the owner stored.
 func TestUnusedServices(t *testing.T) {
@@ -582,18 +582,22 @@ func TestUnusedServices(t *testing.T) {
 			t.Fatalf("activating %v: %d", bad, code)
 		}
 	}
-	for _, name := range []string{"Bad Name", "coach", ""} { // not a name; one the routing has
-		if code, body, _ := b.post("/admin/services", url.Values{"op": {"activate"}, "type": {"elasticsearch"}, "name": {name}}); code != http.StatusOK || extractAlert(body) == "" {
-			t.Fatalf("the name %q: %d %s", name, code, extractAlert(body))
-		}
+	// no name is asked for, and none is taken: the server names it
+	if strings.Contains(body, `name="name"`) || !strings.Contains(body, `>Activate elasticsearch</button>`) {
+		t.Error("the owner is asked to name a service, or its button does not say what it activates")
 	}
-	for _, name := range []string{"logs", "search"} { // the same kind, twice
-		if code, body, _ := b.post("/admin/services", url.Values{"op": {"activate"}, "type": {"elasticsearch"}, "name": {name}}); code != http.StatusSeeOther {
-			t.Fatalf("activate %s: %d %s", name, code, extractAlert(body))
+	// a kind with nothing for an owner to give is not offered
+	if strings.Contains(body, `id="unused-imagefetch"`) || strings.Contains(body, `id="unused-jsonhttp"`) {
+		t.Error("a kind of service with nothing to configure is offered to activate")
+	}
+	for _, name := range []string{"elasticsearch", "elasticsearch_2"} { // the same kind, twice: named by the server
+		code, body, loc := b.post("/admin/services", url.Values{"op": {"activate"}, "type": {"elasticsearch"}, "name": {"ignored"}})
+		if code != http.StatusSeeOther || !strings.HasSuffix(loc, "#svc-"+name) {
+			t.Fatalf("activate %s: %d %s %s", name, code, loc, extractAlert(body))
 		}
 	}
 	_, body, _ = b.get("/admin/services")
-	for _, want := range []string{`id="svc-logs"`, `id="svc-search"`, `Next step:`, `ask your app developer to hook <code>logs</code> up`, `name="s_url"`, `Deactivate logs`, `id="unused-elasticsearch"`} {
+	for _, want := range []string{`id="svc-elasticsearch"`, `id="svc-elasticsearch_2"`, `Next step:`, `ask your app developer to hook <code>elasticsearch</code> up`, `name="s_url"`, `Deactivate elasticsearch`, `id="unused-elasticsearch"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page lacks %q", want)
 		}
@@ -601,48 +605,99 @@ func TestUnusedServices(t *testing.T) {
 	if strings.Contains(body, `name="s_private_network"`) || !strings.Contains(body, `name="s_ca"`) {
 		t.Error("a setting that is the operator's is not on a card; the cluster's certificate authority is")
 	}
-	if code, _, _ := b.post("/admin/services", url.Values{"listener": {"search"}, "s_url": {"https://10.0.0.5:9200"}, "s_private_network": {"true"}}); code != http.StatusSeeOther {
+	if code, _, _ := b.post("/admin/services", url.Values{"listener": {"elasticsearch_2"}, "s_url": {"https://10.0.0.5:9200"}, "s_private_network": {"true"}}); code != http.StatusSeeOther {
 		t.Fatalf("a save that tries it: %d", code)
 	}
-	if v, _ := storedSettings(context.Background(), a.Reg, key, a.log); v["search"]["private_network"] != "" {
-		t.Fatalf("an owner cannot store the operator's setting: %v", v["search"])
+	if v, _ := storedSettings(context.Background(), a.Reg, key, a.log); v["elasticsearch_2"]["private_network"] != "" {
+		t.Fatalf("an owner cannot store the operator's setting: %v", v["elasticsearch_2"])
 	}
-	if _, in := a.Reg.Listeners["logs"]; in {
+	if _, in := a.Reg.Listeners["elasticsearch"]; in {
 		t.Fatal("an activated service is not part of the running app")
 	}
 	// Its keys, in advance: kept sealed, and the card says configured.
-	if code, body, _ := b.post("/admin/services", url.Values{"listener": {"logs"}, "s_url": {"https://logs.example:9200"}, "s_api_key": {"k-secret-123"}, "s_index": {"walks"}}); code != http.StatusSeeOther {
+	if code, body, _ := b.post("/admin/services", url.Values{"listener": {"elasticsearch"}, "s_url": {"https://logs.example:9200"}, "s_api_key": {"k-secret-123"}, "s_index": {"walks"}}); code != http.StatusSeeOther {
 		t.Fatalf("its settings: %d %s", code, extractAlert(body))
 	}
-	_, body, _ = b.get("/admin/services?saved=logs")
-	if !strings.Contains(body, "Saved logs: configured. Next step: ask your app developer to hook it up.") || strings.Contains(body, "k-secret-123") {
+	_, body, _ = b.get("/admin/services?saved=elasticsearch")
+	if !strings.Contains(body, "Saved elasticsearch: configured. Next step: ask your app developer to hook it up.") || strings.Contains(body, "k-secret-123") {
 		t.Fatalf("saved, and told the next step; the key is not shown:\n%s", extractAlert(body))
 	}
 	values, secrets := storedSettings(context.Background(), a.Reg, key, a.log)
-	if values["logs"]["url"] != "https://logs.example:9200" || values["logs"]["api_key"] != "k-secret-123" || !secrets["logs"]["api_key"] || values[activatedSettings]["logs"] != "elasticsearch" {
+	if values["elasticsearch"]["url"] != "https://logs.example:9200" || values["elasticsearch"]["api_key"] != "k-secret-123" || !secrets["elasticsearch"]["api_key"] || values[activatedSettings]["elasticsearch"] != "elasticsearch" {
 		t.Fatalf("stored for every node: %v", values)
 	}
 	// Deactivated: gone, with its settings.
-	if code, body, _ := b.post("/admin/services", url.Values{"op": {"deactivate"}, "listener": {"search"}}); code != http.StatusSeeOther {
+	if code, body, _ := b.post("/admin/services", url.Values{"op": {"deactivate"}, "listener": {"elasticsearch_2"}}); code != http.StatusSeeOther {
 		t.Fatalf("deactivate: %d %s", code, extractAlert(body))
 	}
 	if code, _, _ := b.post("/admin/services", url.Values{"op": {"deactivate"}, "listener": {"coach"}}); code != http.StatusBadRequest {
 		t.Fatalf("a service of the routing is not deactivated here: %d", code)
 	}
-	if _, body, _ = b.get("/admin/services"); strings.Contains(body, `id="svc-search"`) {
+	if _, body, _ = b.get("/admin/services"); strings.Contains(body, `id="svc-elasticsearch_2"`) {
 		t.Error("a deactivated service has no card")
 	}
 	// The developer hooks it up: the routing names it as the owner did, and
 	// it opens with the settings stored — no key in the routing file.
 	srv.Close()
 	a.Close()
-	os.WriteFile(filepath.Join(dir, "routing", "logs.yaml"), []byte("listeners:\n  logs: {type: elasticsearch}\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "routing", "logs.yaml"), []byte("listeners:\n  elasticsearch: {type: elasticsearch}\n"), 0o644)
 	a2, _ := newServicesApp(t, dir, key)
-	if err := a2.Reg.Unconfigured("logs"); err != nil || a2.Reg.Settings("logs")["api_key"] != "k-secret-123" {
+	if err := a2.Reg.Unconfigured("elasticsearch"); err != nil || a2.Reg.Settings("elasticsearch")["api_key"] != "k-secret-123" {
 		t.Fatalf("hooked up, it opens with what the owner stored: %v", err)
 	}
-	if _, still := a2.activatedServices()["logs"]; still {
+	if _, still := a2.activatedServices()["elasticsearch"]; still {
 		t.Error("named by the routing, it is the routing's own")
+	}
+}
+
+// A running service with nothing an owner must give — the logging a built
+// app is given, its address and key from the environment; a fetcher of
+// pictures — is the app's permanent configuration: it is not on the page.
+// One that still needs its key is.
+func TestAServiceWithNothingToSetUpIsNotOnThePage(t *testing.T) {
+	if os.Getenv("DDF_TEST_MYSQL_DSN") != "" {
+		t.Skip("the routed fixture is SQLite")
+	}
+	dir := servicesFixture(t, true)
+	t.Setenv("DD_LOG_URL", "https://logs.example:9200")
+	t.Setenv("DD_LOG_KEY", "k-log")
+	os.WriteFile(filepath.Join(dir, "routing", "logs.yaml"), []byte("listeners:\n  pics: {type: imagefetch}\n  logs: {type: elasticsearch, role: append, url_env: DD_LOG_URL, api_key_env: DD_LOG_KEY, index: app-logs}\nemits:\n  errors:\n    - {to: logs}\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "routing", "ops.yaml"), []byte("listeners:\n  ops: {type: elasticsearch, admin: hidden, index: ops}\n"), 0o644)
+	a, srv := newServicesApp(t, dir, []byte("a-token-key-shared-by-the-nodes"))
+	if err := a.Reg.Unconfigured("logs"); err != nil {
+		t.Fatalf("the fixture's logging does not open: %v", err)
+	}
+	b := newBrowser(t, srv)
+	b.signup("admin@example.com", "Admin")
+	_, body, _ := b.get("/admin/services")
+	for _, gone := range []string{`id="svc-pics"`, `id="svc-logs"`, "k-log", "logs.example"} {
+		if strings.Contains(body, gone) {
+			t.Errorf("the page has %q: a service with nothing to set up is on it", gone)
+		}
+	}
+	if !strings.Contains(body, `id="svc-copies"`) {
+		t.Error("a service that needs its keys is not on the page")
+	}
+	// … and is not changed by a form sent to the page all the same
+	if code, _, _ := b.post("/admin/services", url.Values{"listener": {"logs"}, "s_timeout": {"1s"}, "s_index": {"other"}}); code != http.StatusBadRequest {
+		t.Errorf("a save sent for the logging: %d, want it refused", code)
+	}
+	if v, _ := storedSettings(context.Background(), a.Reg, []byte("a-token-key-shared-by-the-nodes"), a.log); len(v["logs"]) != 0 {
+		t.Errorf("something was stored for the logging: %v", v["logs"])
+	}
+	// A service the routing marks admin: hidden is not on the page even while it
+	// does not open (it lacks its keys), and is not given them there.
+	if a.Reg.Unconfigured("ops") == nil || !a.Reg.Routing.NotAdmins["ops"] {
+		t.Fatal("the fixture: ops is to be marked, and not open")
+	}
+	if _, told := a.Reg.Routing.Listeners["ops"].Settings["admin"]; told {
+		t.Error("the mark is given to the listener as a setting")
+	}
+	if _, body, _ := b.get("/admin/services"); strings.Contains(body, `id="svc-ops"`) || !strings.Contains(body, `id="svc-copies"`) {
+		t.Error("a service marked admin: hidden is on the page (or the page is not drawn)")
+	}
+	if code, _, _ := b.post("/admin/services", url.Values{"listener": {"ops"}, "s_url": {"https://x.example:9200"}, "s_api_key": {"k"}}); code != http.StatusBadRequest {
+		t.Errorf("a save sent for a hidden service: %d, want it refused", code)
 	}
 }
 

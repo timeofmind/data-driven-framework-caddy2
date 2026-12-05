@@ -98,8 +98,13 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
   deleted is offered, not added back. An app's own page at that path keeps it; the
   server's is then at `/admin/_dns`.
 - **Unused services** (on Service Configuration, closed until opened): every kind of
-  service the server was built with, which an owner can activate for the app under a name
-  of their own — the same kind more than once (`unused.go`). An activated service has its
+  service the server was built with that an owner has something to give (a key, an
+  address), which they can activate for the app — the same kind more than once; the
+  server names it (the kind, then `<kind>_2`: an owner is not asked for a name)
+  (`unused.go`). A running service with nothing an owner must give — what it needs, the
+  routing gave: the logging every built app has, a fetcher of pictures — is the app's
+  permanent configuration and is not on the page at all (`caddy services` still lists it);
+  one the routing marks `admin: hidden` never is, whatever its state. An activated service has its
   card, to be given its keys in advance; they are stored with the app's other settings,
   for every node. Nothing is sent to it and it is not part of the running app: the page
   says the next step is the app developer's, who hooks it up by naming it in the routing

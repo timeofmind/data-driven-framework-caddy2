@@ -67,6 +67,13 @@ type providerView struct {
 
 type fixedSetting struct{ Name, Value string }
 
+// settled reports a service that runs with nothing an owner must give and
+// nothing an owner has given: every setting it does not open without, the
+// app's routing gave. Service Configuration leaves it out.
+func (sv serviceView) settled() bool {
+	return sv.Problem == "" && !sv.Waiting && len(sv.Fields) == 0 && len(sv.Providers) == 0 && !sv.AdvancedOpen
+}
+
 // currenciesText is a provider's currencies as the card shows them: the
 // codes, then the note; "" when the directory says nothing.
 func currenciesText(p *listener.Provider) string {
@@ -87,6 +94,7 @@ type servicesPage struct {
 	Message, Error   string
 	NoKey            bool
 	Services         []serviceView
+	Quiet            bool   // services run that the page leaves out: the app has services, and none needs anything
 	Checkout         string // Payment Checkout, where the payment (and shipping) services are
 	CheckoutShipping bool
 	Agent            string       // Sales Agent, where the agent's language model is
@@ -344,6 +352,16 @@ func (a *App) services(rq *request) error {
 			pg.UnusedOpen = err != nil
 		} else { // … or a service's own card
 			name := rq.r.PostFormValue("listener")
+			if a.Reg.Routing.NotAdmins[name] {
+				return errStatus(http.StatusBadRequest, "That service is not configured here")
+			}
+			for _, sv := range a.serviceViews(rq.ctx()) {
+				if sv.Name == name && sv.settled() {
+					// not on the page: the app's permanent configuration (its logging),
+					// which an admin does not change by posting to it either
+					return errStatus(http.StatusBadRequest, "That service is not configured here")
+				}
+			}
 			if err = a.saveService(rq, name); err != nil {
 				var he *httpError
 				if !errors.As(err, &he) {
@@ -395,6 +413,17 @@ func (a *App) services(rq *request) error {
 	for _, sv := range a.serviceViews(rq.ctx()) {
 		if (len(pay) > 0 && held[sv.Name]) || agents[sv.Name] {
 			continue // on Payment Checkout, or Sales Agent
+		}
+		if a.Reg.Routing.NotAdmins[sv.Name] {
+			pg.Quiet = true // marked admin: hidden by the routing: never an admin's to see or change
+			continue
+		}
+		if sv.settled() {
+			// Running, and nothing an owner must give: what it needs the app's routing
+			// gave (the logging every app has, a fetcher of pictures). That is the
+			// app's permanent configuration, not the owner's to touch: not on the page.
+			pg.Quiet = true
+			continue
 		}
 		pg.Services = append(pg.Services, sv)
 	}

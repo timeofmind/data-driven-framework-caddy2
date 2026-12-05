@@ -22,10 +22,10 @@ func TestServicesReport(t *testing.T) {
 	a, srv := newServicesApp(t, dir, key)
 	b := newBrowser(t, srv)
 	b.signup("admin@example.com", "Admin")
-	if code, body, _ := b.post("/admin/services", url.Values{"op": {"activate"}, "type": {"elasticsearch"}, "name": {"logs"}}); code != http.StatusSeeOther {
+	if code, body, _ := b.post("/admin/services", url.Values{"op": {"activate"}, "type": {"elasticsearch"}}); code != http.StatusSeeOther {
 		t.Fatalf("activate: %d %s", code, extractAlert(body))
 	}
-	if code, body, _ := b.post("/admin/services", url.Values{"listener": {"logs"}, "s_url": {"https://logs.example:9200"}, "s_api_key": {"k-secret-123"}, "s_index": {"walks"}}); code != http.StatusSeeOther {
+	if code, body, _ := b.post("/admin/services", url.Values{"listener": {"elasticsearch"}, "s_url": {"https://logs.example:9200"}, "s_api_key": {"k-secret-123"}, "s_index": {"walks"}}); code != http.StatusSeeOther {
 		t.Fatalf("its settings: %d %s", code, extractAlert(body))
 	}
 	srv.Close()
@@ -42,7 +42,7 @@ func TestServicesReport(t *testing.T) {
 	if _, ok := by["db"]; ok {
 		t.Error("the app's store is not a service")
 	}
-	logs := by["logs"]
+	logs := by["elasticsearch"]
 	if logs.Kind != "elasticsearch" || logs.Routed || !logs.Waiting || !slices.Equal(logs.Given, []string{"api_key", "index", "url"}) || len(logs.Missing) != 0 {
 		t.Fatalf("the activated service: %+v", logs)
 	}
