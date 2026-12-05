@@ -33,9 +33,6 @@ const (
 	agentSettings = "_agent"
 )
 
-// supportViews are the names of the support window's two views.
-var supportViews = map[string]bool{"conversation": true, "ask": true}
-
 // agentPages are the app's pages that carry the support window, by name,
 // sorted: where the page files put it. The admin's pages are never among them.
 func agentPages(site *ux.Site) []*ux.Page {
@@ -45,7 +42,7 @@ func agentPages(site *ux.Site) []*ux.Page {
 			continue
 		}
 		for _, v := range p.Views {
-			if supportViews[v.Name] {
+			if v.Place() == ux.PlaceSupport { // the support window's, by where the page file places it
 				out = append(out, p)
 				break
 			}
