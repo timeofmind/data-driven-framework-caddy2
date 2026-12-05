@@ -69,6 +69,7 @@ jobs:
           cache-dependency-path: handler/go.sum
       - name: reach the private repositories
         env:
+          FRAMEWORK_READ_KEY: ${{ secrets.FRAMEWORK_READ_KEY }}
           LISTENERS_READ_KEY: ${{ secrets.LISTENERS_READ_KEY }}
         run: |
           # Each key reads one repository and no other (a deploy key, read only):
@@ -85,6 +86,8 @@ jobs:
             printf 'Host %s.github\n  HostName github.com\n  User git\n  HostKeyAlias github.com\n  IdentityFile ~/.ssh/%s\n  IdentitiesOnly yes\n' "$1" "$1" >> ~/.ssh/config
             git config --global url."git@$1.github:timeofmind/$1".insteadOf "https://github.com/timeofmind/$1"
           }
+          # (the go.mod of the framework pinned is still read, though main is what is built)
+          key data-driven-framework-go "$FRAMEWORK_READ_KEY"
           key data-driven-framework-listeners "$LISTENERS_READ_KEY"
       - run: go work init ./handler ./framework
       - run: go test -timeout 20m ./...
