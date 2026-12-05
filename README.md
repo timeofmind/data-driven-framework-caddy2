@@ -292,7 +292,11 @@ example.com {
 		                                              # past it, a warning at a quarter)
 		bot_defence    /siteprotect/hashcash.js       # behind an edge with the hosting's
 		                                              # hashcash: every page asks for its
-		                                              # solver; the Bot Protection page
+		                                              # solver; the Bot Protection page.
+		                                              # An edge that marks a challenged
+		                                              # write some other way: the header
+		                                              # and its value after the path
+		                                              # (X-SiteProtect challenge)
 		staging        https://example.org            # a staging copy (a preview on a copy
 		                                              # of the live data): mail, DNS and the
 		                                              # app builder held, payments in test

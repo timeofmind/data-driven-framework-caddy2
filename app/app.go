@@ -93,6 +93,9 @@ type Config struct {
 	// BotDefence is the edge's bot-defence solver script (bot_defence): on
 	// every page, with the Bot Protection admin page (protection.go).
 	BotDefence string
+	// BotDefenceHeader and BotDefenceValue: the header by which that edge marks a
+	// write it challenged, and what it says there (X-SiteProtect, challenge).
+	BotDefenceHeader, BotDefenceValue string
 	// Staging marks the node a staging copy (staging): its listeners as
 	// listener.Staging says, no DNS kept, a banner on every page. The live
 	// site's address, the banner's link, or "on".
@@ -532,13 +535,20 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		}
 	}
 	a.engine.Pay, a.engine.PayPath, a.engine.Shop = a.payOffer, payPath, a.shopValues
+	// how the edge marks a write it challenged: the hosting's hashcash's way,
+	// unless the configuration says another
+	challengeHeader, challengeValue := cfg.BotDefenceHeader, cfg.BotDefenceValue
+	if cfg.BotDefence != "" && challengeHeader == "" {
+		challengeHeader, challengeValue = "X-SiteProtect", "challenge"
+	}
 	a.site, err = webux.New(webux.Options{
 		Engine: a.engine, Name: man.Name, Tagline: man.Tagline, Nav: man.Nav, ThemeDir: man.ThemeDir(), MobileDir: man.MobileDir(), Layout: man.Layout,
 		Signup: a.auth != nil && man.signupEnabled(), Reset: a.resetEnabled(), Log: cfg.Logger,
 		Upload: a.uploadView, UploadInfo: a.uploadInfo, AdminSections: adminNav(adminSections, dataAt), AdminNotices: a.adminNotices, AdminSectionShown: a.adminSectionShown,
 		SupportOn:    a.agentOn,
 		Look:         a.lookOverlay,
-		SolverScript: cfg.BotDefence,
+		SolverScript: cfg.BotDefence, ChallengeHeader: challengeHeader, ChallengeValue: challengeValue,
+		Templates: serverTemplates(),
 		Watch: func(n int) (<-chan runtime.Notice, func()) {
 			if a.Reg.View == nil {
 				return nil, func() {}

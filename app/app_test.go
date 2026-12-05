@@ -81,7 +81,7 @@ func (b *browser) get(path string) (int, string, http.Header) {
 	return resp.StatusCode, string(body), resp.Header
 }
 
-var csrfRE = regexp.MustCompile(`(?:name="_csrf" value|data-dd-csrf)="([0-9a-f]{64})"`)
+var csrfRE = regexp.MustCompile(`(?:name="_csrf" value|name="dd-csrf" content)="([0-9a-f]{64})"`)
 
 func (b *browser) csrf(path string) string {
 	b.t.Helper()

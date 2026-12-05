@@ -80,6 +80,11 @@ type Handler struct {
 	// it has not verified: every page asks for it, and the admin area has the Bot
 	// Protection page. Empty: no such edge.
 	BotDefence string `json:"bot_defence,omitempty"`
+	// BotDefenceHeader and BotDefenceValue are how that edge answers a write it
+	// has challenged in place of passing it on: the header, and what it says
+	// (the hosting's hashcash, when neither is given: X-SiteProtect, challenge).
+	BotDefenceHeader string `json:"bot_defence_header,omitempty"`
+	BotDefenceValue  string `json:"bot_defence_value,omitempty"`
 	// Staging marks the node a staging copy (a preview of a live app, on a
 	// copy of its data): it never reaches what the live app reaches — mail,
 	// a mailbox, DNS, the app builder are held, payments run in test mode —
@@ -132,14 +137,15 @@ func (h *Handler) Provision(ctx caddy.Context) error {
 		key = []byte(strings.TrimSpace(string(b)))
 	}
 	cfg := app.Config{
-		TokenKey:       key,
-		NoView:         h.View == "off",
-		NoTimers:       h.Timers == "off",
-		LogDir:         h.ChangeLog,
-		LogMemory:      h.ChangeLogMemory,
-		LogDisk:        h.ChangeLogDisk,
-		BaseURL:        h.BaseURL,
-		BotDefence:     h.BotDefence,
+		TokenKey:         key,
+		NoView:           h.View == "off",
+		NoTimers:         h.Timers == "off",
+		LogDir:           h.ChangeLog,
+		LogMemory:        h.ChangeLogMemory,
+		LogDisk:          h.ChangeLogDisk,
+		BaseURL:          h.BaseURL,
+		BotDefence:       h.BotDefence,
+		BotDefenceHeader: h.BotDefenceHeader, BotDefenceValue: h.BotDefenceValue,
 		Staging:        h.Staging,
 		UMLPath:        h.UML,
 		UMLAdmins:      h.UMLAdmins,
@@ -336,11 +342,22 @@ func (h *Handler) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {
 				return d.ArgErr()
 			}
 		case "bot_defence":
-			if !d.AllArgs(&h.BotDefence) {
+			// bot_defence <solver> [<header> [<value>]]
+			args := d.RemainingArgs()
+			if len(args) < 1 || len(args) > 3 {
 				return d.ArgErr()
 			}
+			h.BotDefence = args[0]
 			if !strings.HasPrefix(h.BotDefence, "/") {
 				return d.Errf("bot_defence: the solver script's path, starting with / (/siteprotect/hashcash.js)")
+			}
+			// how the edge marks a write it challenged, when it is not the hosting's
+			// hashcash's way (app.challengeMark)
+			if len(args) > 1 {
+				h.BotDefenceHeader = args[1]
+			}
+			if len(args) > 2 {
+				h.BotDefenceValue = args[2]
 			}
 		case "staging":
 			if !d.AllArgs(&h.Staging) {

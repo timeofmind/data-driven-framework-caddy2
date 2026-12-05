@@ -1,0 +1,103 @@
+{{/*
+  DNS: the admin page of an app keeping its domain's DNS at Cloudflare (a
+  cloudflare listener no class is routed to, with its token given on Service
+  Configuration). It shows the zone as Cloudflare holds it, read on every
+  visit, and the records the app needs there (the listener's `records`),
+  which the server puts in place once the token works. The server fills it
+  (dns.go in the server); nothing here is written per app.
+*/}}
+{{define "dns"}}{{template "head" .}}{{$d := .Data}}{{$csrf := .CSRF}}
+<div class="card">
+  <h1>DNS</h1>
+  <p class="muted">The records of your domain as Cloudflare holds them, read from Cloudflare each time this page opens. A change here is made at Cloudflare at once.</p>
+  {{if $d.Message}}<p class="notice">{{$d.Message}}</p>{{end}}
+  {{if $d.Error}}<p class="alert">{{$d.Error}}</p>{{end}}
+</div>
+{{with $d.Delete}}
+<form method="post" action="{{$d.Action}}" class="card form">
+  <input type="hidden" name="_csrf" value="{{$csrf}}">
+  <input type="hidden" name="op" value="delete"><input type="hidden" name="listener" value="{{.Listener}}"><input type="hidden" name="id" value="{{.ID}}">
+  <h2>Delete {{.Type}} {{.Name}}?</h2>
+  <p>It is deleted from Cloudflare at once: <code class="dns-content">{{.Content}}</code></p>
+  {{if .Needed}}<p class="alert">The app needs this record ({{.Needed}}). It won't be added back by itself; the page will offer to put it back.</p>{{end}}
+  <div class="actions"><button class="btn danger" type="submit">Delete from DNS</button> <a class="btn ghost" href="{{$d.Action}}">Cancel</a></div>
+</form>
+{{end}}
+{{range $z := $d.Zones}}
+<div class="card">
+  <h2>{{if $z.Zone}}{{$z.Zone}}{{else}}{{$z.Listener}}{{end}}</h2>
+  {{if $z.Problem}}
+  <p class="alert">{{$z.Problem}}</p>
+  <p class="help">Give the zone and an API token with Zone · DNS · Edit for it on <a href="{{$d.Services}}#svc-{{$z.Listener}}">Service Configuration</a> (Cloudflare: My Profile → API Tokens → Create Token → the "Edit zone DNS" template).</p>
+  {{else}}
+  {{if $z.Needs}}
+  <h3>Kept for the app</h3>
+  <p class="help">Records the app needs to work (its address, its mail). You don't add these yourself: the app puts them in Cloudflare for you, and each one marked <strong>in place</strong> is already there, listed with the others below.</p>
+  {{range $z.Done}}<p class="notice">{{.}}</p>{{end}}
+  {{if $z.FulfilError}}<p class="alert">{{$z.FulfilError}}</p>{{end}}
+  {{if $z.NeedsNote}}<p class="help">{{$z.NeedsNote}}</p>{{end}}
+  <table class="dns">
+    <thead><tr><th>State</th><th>Type</th><th>Name</th><th>Content</th><th></th></tr></thead>
+    <tbody>
+    {{range $i, $n := $z.Needs}}
+      <tr>
+        <td><span class="badge dns-{{$n.Class}}">{{if eq $n.State "in place"}}✓ in place{{else}}{{$n.State}}{{end}}</span></td>
+        <td>{{$n.Type}}</td>
+        <td><code>{{$n.FQDN}}</code>{{if $n.Purpose}}<br><span class="muted">{{$n.Purpose}}</span>{{end}}</td>
+        <td><code class="dns-content">{{$n.Content}}</code>{{if $n.Detail}}<br><span class="muted">{{$n.Detail}}</span>{{end}}</td>
+        <td>{{if $n.Fixable}}<form method="post" action="{{$d.Action}}"><input type="hidden" name="_csrf" value="{{$csrf}}"><input type="hidden" name="op" value="fulfil"><input type="hidden" name="listener" value="{{$z.Listener}}"><input type="hidden" name="need" value="{{$i}}"><button class="btn small" type="submit">{{if eq $n.State "missing"}}Add{{else}}Update{{end}}</button></form>{{end}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{end}}
+  {{range $z.NeedProblems}}<p class="alert">{{.}}</p>{{end}}
+  <h3>All records at Cloudflare <span class="muted">({{len $z.Records}})</span></h3>
+  <p class="help">Everything in {{$z.Zone}}'s DNS right now, as Cloudflare holds it.</p>
+  {{if gt (len $z.Records) 10}}<input type="search" class="provider-filter" data-dd-filter="dns-{{$z.Listener}}" placeholder="Find a record" aria-label="Find a record">{{end}}
+  <table class="dns" id="dns-{{$z.Listener}}">
+    <thead><tr><th>Type</th><th>Name</th><th>Content</th><th>TTL</th><th>Proxied</th><th></th></tr></thead>
+    <tbody>
+    {{range $z.Records}}
+      <tr data-dd-filter-item="{{.Type}} {{.Name}} {{.Content}}">
+        <td>{{.Type}}</td>
+        <td><code>{{.Name}}</code>{{if .Needed}}<br><span class="muted">needed: {{.Needed}}</span>{{end}}</td>
+        <td><code class="dns-content">{{.Content}}</code>{{if .Priority}} <span class="muted">· priority {{.Priority}}</span>{{end}}</td>
+        <td data-label="TTL">{{.TTL}}</td>
+        <td data-label="Proxied">{{if .ProxiedShown}}{{if .Proxied}}yes{{else}}no{{end}}{{end}}</td>
+        <td class="dns-actions"><a href="{{$d.Action}}?edit={{$z.Listener}}:{{.ID}}">Edit</a> <a href="{{$d.Action}}?delete={{$z.Listener}}:{{.ID}}">Delete</a></td>
+      </tr>
+    {{else}}
+      <tr><td colspan="6" class="muted">The zone holds no records.</td></tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{end}}
+</div>
+{{if not $z.Problem}}
+{{$e := $d.EditFor $z.Listener}}
+<form method="post" action="{{$d.Action}}" class="card form" id="dns-form-{{$z.Listener}}">
+  <input type="hidden" name="_csrf" value="{{$csrf}}">
+  <input type="hidden" name="listener" value="{{$z.Listener}}">
+  {{if $e.ID}}<input type="hidden" name="op" value="save"><input type="hidden" name="id" value="{{$e.ID}}"><h2>Edit {{$e.Type}} {{$e.Name}}</h2>
+  {{else}}<input type="hidden" name="op" value="add"><h2>Add a record to {{$z.Zone}}</h2>{{end}}
+  <div class="field"><label for="dns-type-{{$z.Listener}}">Type</label>
+    <select id="dns-type-{{$z.Listener}}" name="type">{{range $d.Types}}<option{{if eq . $e.Type}} selected{{end}}>{{.}}</option>{{end}}</select></div>
+  <div class="field"><label for="dns-name-{{$z.Listener}}">Name</label>
+    <input id="dns-name-{{$z.Listener}}" name="name" value="{{$e.Name}}" placeholder="@" maxlength="253" required>
+    <p class="help">@ for {{$z.Zone}} itself, a label under it (www), or a name in full.</p></div>
+  <div class="field"><label for="dns-content-{{$z.Listener}}">Content</label>
+    <textarea id="dns-content-{{$z.Listener}}" name="content" rows="2" maxlength="4096" required>{{$e.Content}}</textarea>
+    <p class="help">An address for A and AAAA, a name for CNAME and MX, the text for TXT.</p></div>
+  <div class="field"><label for="dns-ttl-{{$z.Listener}}">TTL (seconds)</label>
+    <input id="dns-ttl-{{$z.Listener}}" name="ttl" type="number" min="1" max="86400" value="{{if gt $e.TTL 1}}{{$e.TTL}}{{end}}" placeholder="automatic"></div>
+  <div data-dd-show-if="type=A,AAAA,CNAME"{{if not (or (eq $e.Type "A") (eq $e.Type "AAAA") (eq $e.Type "CNAME"))}} hidden{{end}}>
+    <label class="check"><input type="checkbox" name="proxied" value="1"{{if $e.Proxied}} checked{{end}}> Proxied through Cloudflare</label></div>
+  <div class="field" data-dd-show-if="type=MX,SRV"{{if not (or (eq $e.Type "MX") (eq $e.Type "SRV"))}} hidden{{end}}><label for="dns-prio-{{$z.Listener}}">Priority</label>
+    <input id="dns-prio-{{$z.Listener}}" name="priority" type="number" min="0" max="65535" value="{{$e.Priority}}"></div>
+  <div class="actions"><button class="btn" type="submit">{{if $e.ID}}Save at Cloudflare{{else}}Add at Cloudflare{{end}}</button>{{if $e.ID}} <a class="btn ghost" href="{{$d.Action}}">Cancel</a>{{end}}</div>
+</form>
+{{end}}
+{{end}}
+{{.Need "showif"}}
+{{template "foot" .}}{{end}}

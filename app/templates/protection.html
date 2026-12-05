@@ -1,0 +1,44 @@
+{{/*
+  Bot Protection: the admin page of an app behind an edge with the bot
+  defence (the hosting's hashcash). Every write is protected unless an admin
+  opts its path out here; the server fills the list from the app's pages
+  (protection.go in the server); nothing here is written per app.
+*/}}
+{{define "protection"}}{{template "head" .}}{{$d := .Data}}
+<div class="card">
+  <h1>Bot Protection</h1>
+  <p class="muted">Every visitor solves a small puzzle in the background on the first page they open, without noticing. The edge then lets their writes through: every form sent, every save, every sign-in. A bot that doesn't solve can read the app, but it can't sign up, sign in, post or change anything. Sign-up, sign-in and lost password ask for a fresh puzzle on every try.</p>
+  <p class="help">Untick a path only for a program that writes to the app and can't solve the puzzle, such as an integration or a webhook. Every other visitor stays protected there too: unticking lets anyone's writes to that path through.</p>
+  {{if $d.Message}}<p class="notice">{{$d.Message}}</p>{{end}}
+  {{if $d.Error}}<p class="alert">{{$d.Error}}</p>{{end}}
+</div>
+<form method="post" action="{{$d.Action}}" class="card form">
+  <input type="hidden" name="_csrf" value="{{.CSRF}}">
+  <h2>Where the app takes writes</h2>
+  <table class="protection">
+    <thead><tr><th>Protected</th><th>Path</th><th>What</th></tr></thead>
+    <tbody>
+    {{range $d.Rows}}
+      <tr>
+        <td><input type="hidden" name="listed" value="{{.Path}}"><input type="checkbox" name="protect" value="{{.Path}}" aria-label="Protect {{.Path}}"{{if .Protected}} checked{{end}}></td>
+        <td><code>{{.Path}}</code></td>
+        <td>{{.Label}}{{if .What}} <span class="muted">· {{.What}}</span>{{end}}</td>
+      </tr>
+    {{end}}
+    {{range $d.Others}}
+      <tr>
+        <td><input type="hidden" name="listed" value="{{.Path}}"><input type="checkbox" name="protect" value="{{.Path}}" aria-label="Protect {{.Path}}"></td>
+        <td><code>{{.Path}}</code></td>
+        <td><span class="muted">{{.What}}</span></td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  <p class="help">Any other path is protected too. A <code>*</code> stands for any one part of a path (<code>/recipes/*</code>).</p>
+  <div class="field">
+    <label for="protect-other">Opt out another path</label>
+    <input id="protect-other" name="other" placeholder="/hooks/partner" maxlength="200">
+  </div>
+  <div class="actions"><button class="btn" type="submit">Save</button></div>
+</form>
+{{template "foot" .}}{{end}}

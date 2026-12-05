@@ -82,7 +82,7 @@ func newFakeMedia(t *testing.T) *fakeMedia {
 	return f
 }
 
-var dataCSRF = regexp.MustCompile(`data-csrf="([0-9a-f]{64})"`)
+var dataCSRF = regexp.MustCompile(`name="dd-csrf" content="([0-9a-f]{64})"`)
 
 // call sends a JSON call with the browser's cookies and the CSRF header.
 func (b *browser) call(method, path, body, csrf string, hdr map[string]string) (int, string) {

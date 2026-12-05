@@ -50,7 +50,7 @@ routes:
 	ann := newBrowser(t, srv)
 	ann.signup("ann@example.com", "Ann")
 	ann.post("/logout", url.Values{"_csrf": {ann.csrf("/c/routes/new")}})
-	if code, body, _ := ann.get("/login"); code != 200 || !strings.Contains(body, "/forgot") {
+	if code, body, _ := ann.get("/login"); code != 200 || !strings.Contains(body, `href="/forgot"`) {
 		t.Errorf("the sign-in page offers the forgotten-password link: %d", code)
 	}
 	// An unknown login: the same answer, no mail.
@@ -162,7 +162,7 @@ routes:
 `), 0o644)
 	_, srv := newTestAppAt(t, dir)
 	br := newBrowser(t, srv)
-	if code, body, _ := br.get("/login"); code != 200 || strings.Contains(body, "/forgot") {
+	if code, body, _ := br.get("/login"); code != 200 || strings.Contains(body, `href="/forgot"`) {
 		t.Errorf("the sign-in page offers a reset the app does not have: %d", code)
 	}
 	for _, path := range []string{"/forgot", "/reset?code=0123456789abcdef0123"} {
