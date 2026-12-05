@@ -50,6 +50,8 @@ github.com/alecthomas/chroma/v2 v2.27.0/go.mod h1:NjJ3ciIgrqBNeIkWZ4e46nseoLDslx
 github.com/alecthomas/repr v0.0.0-20220113201626-b1b626ac65ae/go.mod h1:2kn6fqh/zIyPLmm3ugklbEi5hg5wS435eygvNfaDQL8=
 github.com/alecthomas/repr v0.5.2 h1:SU73FTI9D1P5UNtvseffFSGmdNci/O6RsqzeXJtP0Qs=
 github.com/alecthomas/repr v0.5.2/go.mod h1:Fr0507jx4eOXV7AlPV6AVZLYrLIuIeSOWtW57eE/O/4=
+github.com/andybalholm/cascadia v1.3.5 h1:RLjq12WJy58dN6eCIQrz0bAGZkztHWsEPFxP53Y7Ms8=
+github.com/andybalholm/cascadia v1.3.5/go.mod h1:BLRmbRjpEtNKieZOCCvYj4RqN+KRA41GBe/5O+G93kM=
 github.com/antlr4-go/antlr/v4 v4.13.1 h1:SqQKkuVZ+zWkMMNkjy5FZe5mr5WURWnlpmOuzYWrPrQ=
 github.com/antlr4-go/antlr/v4 v4.13.1/go.mod h1:GKmUxMtwp6ZgGwZSva4eWPC5mS6vUAmOABFgjdkM7Nw=
 github.com/armon/consul-api v0.0.0-20180202201655-eb2c6b5be1b6/go.mod h1:grANhF5doyWs3UAsr3K4I6qtAmlQcZDesFNEHPZAzj8=
@@ -385,8 +387,8 @@ github.com/tdewolff/parse/v2 v2.25.0 h1:a5gjBNi5lNyrtUxM3Npxqm/BsFCtJ7LwPQJkmLUD
 github.com/tdewolff/parse/v2 v2.25.0/go.mod h1:OemXEPll2+Sn7pQ6xFxC9cEm1wDnNt1hC2q3jIh+OoI=
 github.com/tdewolff/test v1.0.12 h1:7F21DqIajswxuche0geHdrUZRCWE4oko4b7bcmkkrxk=
 github.com/tdewolff/test v1.0.12/go.mod h1:XPuWBzvdUzhCuxWO1ojpXsyzsA5bFoS3tO/Q3kFuTG8=
-github.com/timeofmind/data-driven-framework-go v0.80.1-0.20261205201933-65e10e12cb0e h1:wk+VIrsEKc05kzKJNETTXk+Q3Nnp7Z9YYAbD20XWoZ8=
-github.com/timeofmind/data-driven-framework-go v0.80.1-0.20261205201933-65e10e12cb0e/go.mod h1:2lIFiDgd2B+3+3RG66aj1hbyLrklF63zevFHUJCZwlU=
+github.com/timeofmind/data-driven-framework-go v0.80.1-0.20261205213935-aca4867ba6de h1:PdLsQN1LOMampus3Onn7mHO48lg7DBo4NfLNA6SvWIs=
+github.com/timeofmind/data-driven-framework-go v0.80.1-0.20261205213935-aca4867ba6de/go.mod h1:CJXw5MM8VgoWtdflI/jbqnBOz7GDhX1Lw0TYqZ1Vv/0=
 github.com/timeofmind/data-driven-framework-listeners v0.6.6-0.20261202225507-d6e25a179299 h1:KZnPY3kL96zH3zdxH1scqzr6b4o4Sl1f+78HiJR7lDs=
 github.com/timeofmind/data-driven-framework-listeners v0.6.6-0.20261202225507-d6e25a179299/go.mod h1:dtjAMRY0TbyaHCUES60ZJ0jL3jUvz5nksuOE1qyYXVE=
 github.com/ugorji/go/codec v0.0.0-20181204163529-d75b2dcb6bc8/go.mod h1:VFNgLljTbGfSG7qAOspJ7OScBnGdDN/yBr0sguwnwf0=
