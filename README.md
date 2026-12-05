@@ -255,7 +255,8 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
   statement past its time limit three times) is let go by the framework after the save
   was answered; the browser that made it — known by its CSRF token's hash, signed in or
   not (`runtime.WithBy`) — is told on its next page by a `dd_refused` cookie, shown once
-  as a red banner across the top of the window: *The 'events' record could not be
+  as a banner across the top of the window (each message is an error, red, or a warning,
+  yellow; this one is an error): *The 'events' record could not be
   stored.* (`app/refused.go`).
 - **Shops**: a shipping listener's quotes, the processors' test mode (`mode: test`: a
   payment is captured at once and nothing is charged), receipts by mail on an update, and
