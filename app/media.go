@@ -48,6 +48,9 @@ type AdminSection struct {
 	Label string `yaml:"label"`
 	Path  string `yaml:"path"`
 	Level int    `yaml:"level"`
+	// Roles: the accounts of these roles (auth: role) have the section too,
+	// with the admin area's menu of what their roles reach.
+	Roles []string `yaml:"roles"`
 }
 
 type adminFile struct {
@@ -104,12 +107,20 @@ func loadAdminSections(dir string, pages *ux.Site, adminsAt, signinAt, protectAt
 				}
 			}
 			if server {
+				if len(s.Roles) > 0 {
+					return nil, fmt.Errorf("admin.yaml: section %d (%s) is the server's own, an admins' tool: it takes no roles", i+1, s.Path)
+				}
 				continue
+			}
+			for _, r := range s.Roles {
+				if strings.TrimSpace(r) == "" {
+					return nil, fmt.Errorf("admin.yaml: section %d: a role is a name", i+1)
+				}
 			}
 			if s.Label == "" || !strings.HasPrefix(s.Path, "/") {
 				return nil, fmt.Errorf("admin.yaml: section %d needs a label and a path starting with /", i+1)
 			}
-			out = append(out, ux.Anchor{Label: s.Label, URL: strings.TrimRight(s.Path, "/"), Level: s.Level})
+			out = append(out, ux.Anchor{Label: s.Label, URL: strings.TrimRight(s.Path, "/"), Level: s.Level, Roles: s.Roles})
 		}
 	case errors.Is(err, os.ErrNotExist):
 		if pages != nil {

@@ -123,3 +123,22 @@ func TestAdminNav(t *testing.T) {
 		}
 	}
 }
+
+// admin.yaml's roles give an app's section to the accounts of those roles;
+// the server's own sections take none.
+func TestAdminSectionRolesLoaded(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "admin.yaml"), []byte("sections:\n  - {label: Content, path: /content, roles: [editor]}\n"), 0o644)
+	sections, err := loadAdminSections(dir, nil, adminsPath, "", "", "", "", "", "", dataPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := sections[len(sections)-1]
+	if last.URL != "/content" || len(last.Roles) != 1 || last.Roles[0] != "editor" {
+		t.Fatalf("%+v", last)
+	}
+	os.WriteFile(filepath.Join(dir, "admin.yaml"), []byte("sections:\n  - {path: /admin/data, roles: [editor]}\n"), 0o644)
+	if _, err := loadAdminSections(dir, nil, adminsPath, "", "", "", "", "", "", dataPath); err == nil || !strings.Contains(err.Error(), "takes no roles") {
+		t.Fatalf("a server's section given a role: %v", err)
+	}
+}
