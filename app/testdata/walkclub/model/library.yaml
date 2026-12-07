@@ -20,7 +20,7 @@ classes:
     relationships:
       belongs_to:
         - {target: Region, via: region_id, on_delete: cascade, link: readable}
-        - {target: Terrain, via: parent_id, on_delete: cascade, link: readable}
+        - {target: Terrain, via: parent_id, on_delete: cascade, link: readable, nests: true}
   RouteTerrain:
     display: terrain_id
     access: {parent: route_id}
