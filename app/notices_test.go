@@ -34,7 +34,7 @@ func TestAdminNoticeWhenTheDatabaseRefuses(t *testing.T) {
 	owner.signup("admin@example.com", "Owner")
 	said := func() bool {
 		_, body, _ := owner.get("/admin/admins")
-		return strings.Contains(body, "Saved changes are not reaching")
+		return strings.Contains(body, "Saved changes are not reaching the database")
 	}
 	wait := func(what string, want bool) {
 		t.Helper()
@@ -66,7 +66,7 @@ func TestAdminNoticeWhenTheDatabaseRefuses(t *testing.T) {
 	if !strings.Contains(body, "the table will not take it") || !strings.Contains(body, "Nothing is lost") {
 		t.Fatalf("what the notice says:\n%s", body)
 	}
-	if _, body, _ := owner.get("/"); strings.Contains(body, "Saved changes are not reaching") {
+	if _, body, _ := owner.get("/"); strings.Contains(body, "Saved changes are not reaching the database") {
 		t.Fatal("the notice is shown outside the admin area")
 	}
 	if _, err := a.Reg.DB.ExecContext(ctx, `DROP TRIGGER refuse`); err != nil {
