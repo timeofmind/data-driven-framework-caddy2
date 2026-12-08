@@ -65,6 +65,14 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
   configure. The API gives a moment as ISO 8601 UTC (`2026-12-02T02:00:00Z`) and reads a
   time written without an offset in the zone the request names (`X-DD-Timezone`, or the
   `dd_tz` cookie), else the app's `timezone` (UTC unless it names one).
+- **Stats → Server** (`/admin/stats/server`, under **Stats** in the admin navigation, before Advanced): every node of
+  the app as it is now — memory, the data held in memory, the reads answered from it, what waits for each listener —
+  with their totals, asked again every fifteen seconds (`/_dd/stats/now`), and the same by the hour from the summary
+  each node keeps of its hours (`FrameworkNodeHour`, also put on the routing layer under `hours`). Every admin's,
+  unless `admin.yaml` gives its path a level. **Logs** (`/admin/logs`, under **Advanced**) is there when the routing
+  names a log store (an `elasticsearch` listener with `role: append`): the distinct lines the app's nodes wrote in
+  the last 14 days, read by that listener with the key it writes with (`/_dd/logs`). See the framework's
+  `docs/stats.md`.
 - **Data Manager** (`/admin/data`, under **Advanced** in the admin navigation, beside Service Configuration): every
   record type of the app's model with its fields (label, type, length, what the model
   says of each); a field whose values are unique opens a search, the value is looked up
