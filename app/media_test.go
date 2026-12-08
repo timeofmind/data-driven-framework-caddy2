@@ -131,7 +131,7 @@ func TestMediaPage(t *testing.T) {
 	srv := httptest.NewServer(a)
 	defer srv.Close()
 	defer a.Close()
-	if got := sortedAnchors(a.site.AdminSections()); strings.Join(got, "|") != "Admins /admin/admins|Advanced /admin/services|Media /admin/media|Payment Checkout /admin/checkout|Walks /c/walks" {
+	if got := sortedAnchors(a.site.AdminSections()); strings.Join(got, "|") != "Admins /admin/admins|Advanced /admin/services|Media /admin/media|Payment Checkout /admin/checkout|Stats /admin/stats/server|Walks /c/walks" {
 		t.Fatalf("sections %v", got)
 	}
 
@@ -225,7 +225,7 @@ func TestMediaUnavailable(t *testing.T) {
 	os.RemoveAll(filepath.Join(dir, "theme"))
 	os.WriteFile(filepath.Join(dir, "pages", "admin-attendances.yaml"), []byte("path: /admin/attendances\ntitle: Attendances admin\naccess: admin\ninterface_views:\n  - {component: table, may: [open, delete], name: list, data: {class: Attendance}, slots: {columns: [note]}}\n"), 0o644)
 	a, srv := newServicesApp(t, dir, nil)
-	if got := sortedAnchors(a.site.AdminSections()); strings.Join(got, "|") != "Admins /admin/admins|Advanced /admin/services|Attendances admin /admin/attendances|Media /admin/media|Payment Checkout /admin/checkout" {
+	if got := sortedAnchors(a.site.AdminSections()); strings.Join(got, "|") != "Admins /admin/admins|Advanced /admin/services|Attendances admin /admin/attendances|Media /admin/media|Payment Checkout /admin/checkout|Stats /admin/stats/server" {
 		t.Fatalf("sections %v", got)
 	}
 	b := newBrowser(t, srv)

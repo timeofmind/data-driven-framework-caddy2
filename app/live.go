@@ -68,6 +68,8 @@ func (a *App) live(rq *request, path string) error {
 	}
 	ch, stop := a.Reg.View.Watch(256)
 	defer stop()
+	a.liveConns.Add(1) // a page that stays current through this node (stats.go)
+	defer a.liveConns.Add(-1)
 	ping := time.NewTicker(20 * time.Second)
 	defer ping.Stop()
 	for {

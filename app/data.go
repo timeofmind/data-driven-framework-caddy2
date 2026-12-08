@@ -25,9 +25,10 @@ const (
 
 // adminNav is the admin area's navigation from its sections: the same, with
 // what is the server's own plumbing rather than the application's — Service
-// Configuration, and the Data Manager — under Advanced, a menu at the end.
-func adminNav(sections []ux.Anchor, dataAt string) []ux.Anchor {
-	var nav, advanced []ux.Anchor
+// Configuration, the Data Manager and Logs — under Advanced, a menu at the
+// end, and the Stats pages under Stats, before it.
+func adminNav(sections []ux.Anchor, dataAt, statsAt, logsAt string) []ux.Anchor {
+	var nav, advanced, stats []ux.Anchor
 	for _, s := range sections {
 		switch {
 		case s.URL == servicesPath:
@@ -35,11 +36,16 @@ func adminNav(sections []ux.Anchor, dataAt string) []ux.Anchor {
 				s.Label = "Service Configuration" // as its page is headed
 			}
 			advanced = append([]ux.Anchor{s}, advanced...) // first in the menu
-		case dataAt != "" && s.URL == dataAt:
+		case (dataAt != "" && s.URL == dataAt) || (logsAt != "" && s.URL == logsAt):
 			advanced = append(advanced, s)
+		case statsAt != "" && s.URL == statsAt:
+			stats = append(stats, s)
 		default:
 			nav = append(nav, s)
 		}
+	}
+	if len(stats) > 0 { // a menu of its own, as Advanced is (stats.go)
+		nav = append(nav, ux.Anchor{Label: "Stats", URL: stats[0].URL, Level: stats[0].Level, Sub: stats})
 	}
 	if len(advanced) > 0 {
 		nav = append(nav, ux.Anchor{Label: "Advanced", URL: advanced[0].URL, Level: advanced[0].Level, Sub: advanced})

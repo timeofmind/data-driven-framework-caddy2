@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/timeofmind/data-driven-framework-go/changelog"
@@ -193,8 +194,13 @@ type App struct {
 	lookPath string
 	// dataPath is where the Data Manager is.
 	dataPath string
-	lookMu   sync.Mutex
-	look     *lookState
+	// statsPath is where Stats → Server is; logsPath where Logs is ("": the
+	// routing names no log store). liveConns: the pages that stay current
+	// through this node now (stats.go).
+	statsPath, logsPath string
+	liveConns           atomic.Int64
+	lookMu              sync.Mutex
+	look                *lookState
 	// agentPath is where Sales Agent is ("": the app has no support window).
 	agentPath    string
 	agentMu      sync.Mutex
@@ -485,7 +491,20 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	if p, _ := pages.Match(dataPath); p != nil {
 		dataAt = dataPathTaken // the app's own page there stays the app's
 	}
-	adminSections, err := loadAdminSections(cfg.AppDir, pages, adminsAt, signinAt, protectAt, dnsAt, checkoutAt, agentAt, lookAt, dataAt)
+	// Stats → Server is in every app's admin area; Logs, under Advanced, when
+	// the routing names a log store (stats.go).
+	statsAt := statsServerPath
+	if p, _ := pages.Match(statsServerPath); p != nil {
+		statsAt = statsServerTaken // the app's own page there stays the app's
+	}
+	logsAt := ""
+	if logsListenerName(reg) != "" {
+		logsAt = logsPath
+		if p, _ := pages.Match(logsPath); p != nil {
+			logsAt = logsPathTaken // the app's own page there stays the app's
+		}
+	}
+	adminSections, err := loadAdminSections(cfg.AppDir, pages, adminsAt, signinAt, protectAt, dnsAt, checkoutAt, agentAt, lookAt, dataAt, statsAt, logsAt)
 	if err != nil {
 		cancel()
 		reg.Close()
@@ -496,6 +515,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	a.agentPath = agentAt
 	a.lookPath = lookAt
 	a.dataPath = dataAt
+	a.statsPath, a.logsPath = statsAt, logsAt
 	for _, n := range reg.ClassNames() {
 		if frameworkClass(n) {
 			continue
@@ -545,7 +565,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	a.site, err = webux.New(webux.Options{
 		Engine: a.engine, Name: man.Name, Tagline: man.Tagline, Nav: man.Nav, ThemeDir: man.ThemeDir(), MobileDir: man.MobileDir(), Layout: man.Layout,
 		Signup: a.auth != nil && man.signupEnabled(), Reset: a.resetEnabled(), Log: cfg.Logger,
-		Upload: a.uploadView, UploadInfo: a.uploadInfo, AdminSections: adminNav(adminSections, dataAt), AdminNotices: a.adminNotices, AdminSectionShown: a.adminSectionShown,
+		Upload: a.uploadView, UploadInfo: a.uploadInfo, AdminSections: adminNav(adminSections, dataAt, statsAt, logsAt), AdminNotices: a.adminNotices, AdminSectionShown: a.adminSectionShown,
 		SupportOn:    a.agentOn,
 		Look:         a.lookOverlay,
 		SolverScript: cfg.BotDefence, ChallengeHeader: challengeHeader, ChallengeValue: challengeValue,
@@ -589,6 +609,8 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	}
 	a.Reg.Compose = a.composeAgent
 	go a.watchSettings()
+	a.Reg.Connections = func() int { return int(a.liveConns.Load()) }
+	go a.keepHours(a.bg) // each node keeps a summary of its own hours (stats.go)
 	if a.auth != nil {
 		go a.forgetOldLinks(a.bg) // a link's address held past its time by a node that stopped
 	}
@@ -817,6 +839,10 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 		a.wrap(rq, func(rq *request) error { return a.signin(rq, strings.TrimPrefix(path, signinRoute)) })
 	case path == mediaAPIPath || strings.HasPrefix(path, mediaAPIPath+"/"):
 		a.mediaAPI(rq, strings.Split(strings.Trim(strings.TrimPrefix(path, mediaAPIPath), "/"), "/"))
+	case path == statsNowPath:
+		a.wrap(rq, a.statsNow)
+	case path == logsAskPath && a.logsPath != "":
+		a.wrap(rq, a.logsAsk)
 	case parts[0] == "_dd" && len(parts) == 2:
 		if !a.site.ServeScript(a.webRequest(rq), parts[1]) {
 			http.NotFound(w, r)
@@ -835,6 +861,12 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 		a.wrap(rq, a.lookAdmin)
 	case path == a.dataPath:
 		a.wrap(rq, a.dataAdmin)
+	case path == a.statsPath:
+		a.wrap(rq, a.statsAdmin)
+	case path == statsPath && a.statsPath != "":
+		http.Redirect(w, r, a.url(a.statsPath), http.StatusSeeOther) // the menu's own address: its first page
+	case a.logsPath != "" && path == a.logsPath:
+		a.wrap(rq, a.logsAdmin)
 	case path == mediaPath:
 		a.wrap(rq, a.mediaAdmin)
 	case a.protectPath != "" && path == a.protectPath:
