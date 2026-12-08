@@ -47,6 +47,7 @@ import (
 	_ "github.com/timeofmind/data-driven-framework-listeners/imap"
 	_ "github.com/timeofmind/data-driven-framework-listeners/llm"
 	_ "github.com/timeofmind/data-driven-framework-listeners/mail"
+	_ "github.com/timeofmind/data-driven-framework-listeners/mailservice"
 	_ "github.com/timeofmind/data-driven-framework-listeners/media"
 	_ "github.com/timeofmind/data-driven-framework-listeners/meilisearch"
 	_ "github.com/timeofmind/data-driven-framework-listeners/openapi"

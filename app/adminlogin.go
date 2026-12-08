@@ -16,6 +16,7 @@ import (
 	"github.com/timeofmind/data-driven-framework-go/routing"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
 	"github.com/timeofmind/data-driven-framework-go/ux"
+	"github.com/timeofmind/data-driven-framework-listeners/mailservice"
 )
 
 // An admin's login link: each admin signs in at an address of their own,
@@ -208,7 +209,8 @@ func (a *App) adminHome(p *runtime.Principal) string {
 
 // adminLinkRoute gives the admins' sign-in links (FrameworkAdminLink, a
 // class of every app's model) a route to the app's mail listener — the
-// first, by name, of the routing's listeners of type smtp or mail — unless
+// first, by name, of the routing's listeners that send mail (smtp, mail,
+// mailservice) — unless
 // the routing has one for the class: a link made with its address (a login
 // that is one) is mailed to its admin as any record is that flows to mail.
 // The server sends nothing itself; an application that wants the link sent
@@ -258,11 +260,12 @@ The link stays good for {{.record.days}} days after each time you sign in throug
 const adminLinkClass = "FrameworkAdminLink"
 
 // mailListener names the routing's mail listener: the first, by name, of
-// its listeners of type smtp or mail, "" when it has none.
+// its listeners of type smtp, mail or mailservice (mail through a service's
+// API: it takes the same fields), "" when it has none.
 func mailListener(rt *routing.Routing) string {
 	var names []string
 	for name, cfg := range rt.Listeners {
-		if cfg.Type == "smtp" || cfg.Type == "mail" {
+		if cfg.Type == "smtp" || cfg.Type == "mail" || cfg.Type == mailservice.Type {
 			names = append(names, name)
 		}
 	}
