@@ -80,6 +80,7 @@
         {{else if eq $d.Search.State "failed"}}<p class="alert">{{$d.Search.Detail}}</p>
         {{else if not $d.SearchWant}}<p class="help">The site has no address yet, so there is nothing to verify.</p>
         {{else}}<p>The site is not verified for Search Console yet.</p>{{end}}
+        {{if $d.DNSSetup}}<p class="notice">DNS is not set up for {{$d.Domain}}, so only <code>{{$d.SearchWant}}</code> can be verified, by a tag on the home page. <a href="{{$d.DNSSetup}}">Set up DNS</a> and Search Console covers the whole domain: the server then proves it with a DNS record by itself.</p>{{end}}
         {{if $d.SearchWant}}
         <p class="help">{{if eq $d.Method "DNS_TXT"}}Its domain is proved to Google with a TXT record, which the server puts in the zone the DNS page keeps. The property is <code>{{$d.SearchWant}}</code>: every address of the domain.{{else}}Its address is proved to Google with a meta tag the server puts on the home page. The property is <code>{{$d.SearchWant}}</code>.{{end}}</p>
         <form method="post" action="{{$d.Action}}">
@@ -92,6 +93,7 @@
     </li>
   </ul>
   {{else}}
+  {{if $d.DNSSetup}}<p class="notice">DNS is not set up for {{$d.Domain}} yet. <a href="{{$d.DNSSetup}}">Set up DNS</a> first and Search Console will cover the whole domain, proved by a DNS record the server places by itself. Without it, connecting still works: the site's one address is verified by a tag on its home page.</p>{{end}}
   {{if $d.ConnectURL}}
   <p>Connect the Google account that holds, or is to hold, this site's Analytics property. Google asks you to let the app see and set up your Google Analytics and Search Console; the app keeps that access sealed, and you can end it here at any time.</p>
   <div class="actions"><a class="btn" href="{{$d.ConnectURL}}">Connect Google</a></div>

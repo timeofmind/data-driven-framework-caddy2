@@ -1,9 +1,10 @@
 {{/*
   DNS: the admin page of an app keeping its domain's DNS at Cloudflare (a
-  cloudflare listener no class is routed to, with its token given on Service
-  Configuration). It shows the zone as Cloudflare holds it, read on every
-  visit, and the records the app needs there (the listener's `records`),
-  which the server puts in place once the token works. The server fills it
+  cloudflare listener no class is routed to). Until Cloudflare takes the
+  zone's settings it says how to set the domain up there and asks for the
+  zone and its API token; then it shows the zone as Cloudflare holds it, read
+  on every visit, and the records the app needs there (the listener's
+  `records`), which the server puts in place once the token works. The server fills it
   (dns.go in the server); nothing here is written per app.
 */}}
 {{define "dns"}}{{template "head" .}}{{$d := .Data}}{{$csrf := .CSRF}}
@@ -28,7 +29,28 @@
   <h2>{{if $z.Zone}}{{$z.Zone}}{{else}}{{$z.Listener}}{{end}}</h2>
   {{if $z.Problem}}
   <p class="alert">{{$z.Problem}}</p>
-  <p class="help">Give the zone and an API token with Zone · DNS · Edit for it on <a href="{{$d.Services}}#svc-{{$z.Listener}}">Service Configuration</a> (Cloudflare: My Profile → API Tokens → Create Token → the "Edit zone DNS" template).</p>
+  {{with $z.Setup}}
+  {{if $d.Manage}}
+  <h3>Set up DNS at Cloudflare</h3>
+  <ol>
+    <li>Have Cloudflare host the domain's DNS: at <a href="https://dash.cloudflare.com/" target="_blank" rel="noopener">dash.cloudflare.com</a> add the domain (the free plan is enough), and at the company the domain was bought from change its nameservers to the two Cloudflare names. Cloudflare says when the domain is active, usually within the hour.</li>
+    <li>Make an API token for it: at Cloudflare, My Profile → API Tokens → Create Token → the “Edit zone DNS” template. Under Zone Resources choose this domain alone, then create the token and copy it. Cloudflare shows it once.</li>
+    <li>Give the domain and the token here. The token is kept sealed, and is used only for this domain's DNS records.</li>
+  </ol>
+  <form method="post" action="{{$d.Action}}" class="form">
+    <input type="hidden" name="_csrf" value="{{$csrf}}"><input type="hidden" name="op" value="setup"><input type="hidden" name="listener" value="{{$z.Listener}}">
+    <div class="field"><label for="dns-zone-{{$z.Listener}}">Domain</label>
+      {{if .ZoneFixed}}<input id="dns-zone-{{$z.Listener}}" type="text" value="{{.Zone}}" disabled>
+      {{else}}<input id="dns-zone-{{$z.Listener}}" name="zone" type="text" value="{{.Zone}}" placeholder="example.com" autocomplete="off" spellcheck="false" required>{{end}}</div>
+    {{if .TokenFixed}}<p class="help">The token is given with the app, not here.</p>
+    {{else}}<div class="field"><label for="dns-token-{{$z.Listener}}">API token</label>
+      <input id="dns-token-{{$z.Listener}}" name="api_token" type="password" value="" autocomplete="off"{{if .HasToken}} placeholder="kept — paste a new one to change it"{{else}} required{{end}}></div>{{end}}
+    <div class="actions"><button class="btn" type="submit">{{if .Reopened}}Save and check again{{else}}Set up DNS{{end}}</button></div>
+  </form>
+  {{else}}
+  <p class="help">An owner sets the domain up here, with an API token from Cloudflare.</p>
+  {{end}}
+  {{end}}
   {{else}}
   {{if $z.Needs}}
   <h3>Kept for the app</h3>

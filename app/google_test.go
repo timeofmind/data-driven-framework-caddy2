@@ -326,8 +326,68 @@ func TestGooglePage(t *testing.T) {
 	}
 }
 
-// An app whose routing names no google listener has no Google page, no tag
-// and no way to connect.
+// A live app has Stats → Google whether or not its routing names a google
+// listener: the handler adds one, its site the app's public address, and the
+// page is where it is set up. Where the DNS page does not keep the site's
+// domain yet, the page says so and leads there. A staging copy is given no
+// listener, and has no page.
+func TestGoogleIsEveryLiveApps(t *testing.T) {
+	if os.Getenv("DDF_TEST_MYSQL_DSN") != "" {
+		t.Skip("the routed fixture is SQLite")
+	}
+	open := func(staging string, dns bool) (*App, *httptest.Server) {
+		dir := servicesFixture(t, true)
+		if dns {
+			os.WriteFile(filepath.Join(dir, "routing", "dns.yaml"), []byte("listeners:\n  dns: {type: cloudflare}\n"), 0o644)
+		}
+		a, err := New(context.Background(), Config{AppDir: dir, Driver: "sqlite", DSN: filepath.Join(dir, "club.db"), Admins: []string{"admin@example.com"},
+			TokenKey: []byte("0123456789abcdef0123456789abcdef"), Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+			GoogleClientID: "hosting-client", GoogleClientSecret: "hosting-secret", BaseURL: "https://www.club.org", Staging: staging})
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := httptest.NewServer(a)
+		t.Cleanup(func() { srv.Close(); a.Close() })
+		return a, srv
+	}
+	a, srv := open("", true)
+	if a.googleName != googleDefaultName || a.googlePath != googlePath || a.googleSettings()["site"] != "https://www.club.org" {
+		t.Fatalf("the listener a live app is given: %q at %q, %v", a.googleName, a.googlePath, a.googleSettings())
+	}
+	owner := newBrowser(t, srv)
+	owner.signup("admin@example.com", "Owner")
+	code, body, _ := owner.get(googlePath)
+	if code != http.StatusOK || !strings.Contains(body, `href="/_dd/google/connect"`) ||
+		!strings.Contains(body, "DNS is not set up for club.org yet") || !strings.Contains(body, `<a href="/admin/dns">Set up DNS</a>`) {
+		t.Fatalf("the Google page of an app not set up: %d\n%s", code, body)
+	}
+	if method, id, prop := a.googleSearchWant(a.googleSettings()); method != "META" || id != "https://www.club.org/" || prop != id {
+		t.Errorf("without the zone the site is verified by its home page: %s %s %s", method, id, prop)
+	}
+
+	// no DNS page (an app whose domain is kept elsewhere): nothing to lead to
+	a, srv = open("", false)
+	owner = newBrowser(t, srv)
+	owner.signup("admin@example.com", "Owner")
+	if code, body, _ := owner.get(googlePath); code != http.StatusOK || strings.Contains(body, "Set up DNS") {
+		t.Errorf("the Google page of an app with no DNS page: %d", code)
+	}
+
+	// a staging copy
+	a, srv = open("on", true)
+	owner = newBrowser(t, srv)
+	owner.signup("admin@example.com", "Owner")
+	if a.googleName != "" || a.googlePath != "" {
+		t.Fatalf("a staging copy has a google listener: %q", a.googleName)
+	}
+	if code, _, _ := owner.get(googlePath); code != http.StatusNotFound {
+		t.Errorf("a staging copy's Google page: %d", code)
+	}
+}
+
+// An app with no routing of its own (the one database the server
+// configures) has no google listener: no Google page, no tag and no way to
+// connect.
 func TestNoGoogleWithoutTheListener(t *testing.T) {
 	a, srv := newTestApp(t)
 	owner := newBrowser(t, srv)

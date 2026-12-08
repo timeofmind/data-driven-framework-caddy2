@@ -459,7 +459,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		}
 	}
 	// The DNS page is there when the routing names a cloudflare listener no
-	// class is routed to (a live app's zone); in the menu once its token works.
+	// class is routed to (a live app's zone), and is where the zone is set up.
 	dnsAt := ""
 	if len(dnsListenerNames(reg)) > 0 {
 		dnsAt = dnsPath
@@ -523,8 +523,8 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 			logsAt = logsPathTaken // the app's own page there stays the app's
 		}
 	}
-	// Stats → Google is there when the routing names a google listener
-	// (google.go).
+	// Stats → Google is there when the routing has a google listener: every
+	// live app's does (googleRoute).
 	googleAt := ""
 	a.google = &googleState{figures: map[string]googleKept{}}
 	if a.googleName = googleListenerName(reg); a.googleName != "" {
@@ -722,7 +722,8 @@ func openRegistry(m *model.Model, man *Manifest, cfg Config) (*runtime.Registry,
 	if err := adminLinkRoute(rt, man.Name); err != nil { // an admin's sign-in link goes to its mail listener
 		return nil, err
 	}
-	imageFetchRoute(rt) // the Media page's pictures from an address are fetched by a listener
+	imageFetchRoute(rt)  // the Media page's pictures from an address are fetched by a listener
+	googleRoute(rt, cfg) // a live app's Stats → Google asks a listener, there to be set up from the page
 	// A destination the routing names without all its settings (a bucket
 	// without its keys) is not a failed start: it waits, parking what flows
 	// to it, for an admin to configure it on the Service Configuration page

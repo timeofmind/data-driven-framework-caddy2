@@ -90,8 +90,10 @@ func (f *fakeZone) find(typ, name string) map[string]any {
 	return nil
 }
 
-// A live app's zone (a cloudflare listener no class is routed to): no DNS
-// section until its token works; then the records the app needs are put in
+// A live app's zone (a cloudflare listener no class is routed to): the DNS
+// section is in the menu from the start, and until Cloudflare takes the
+// zone's settings its page says how to set the domain up and asks for the
+// zone and its token itself; then the records the app needs are put in
 // place, the page shows the zone as Cloudflare holds it and changes it
 // there, and a needed record deleted since is offered, not added back.
 func TestDNSPage(t *testing.T) {
@@ -120,15 +122,34 @@ func TestDNSPage(t *testing.T) {
 	if !strings.Contains(body, `name="s_zone"`) || !strings.Contains(body, `name="s_api_token"`) {
 		t.Fatalf("the zone's settings are asked for on Service Configuration")
 	}
-	if a.adminSectionShown("/admin/dns") || !a.adminSectionShown("/admin/media") {
-		t.Error("no DNS section in the menu before the token works")
+	if !a.adminSectionShown("/admin/dns") || !a.adminSectionShown("/admin/media") {
+		t.Error("the DNS section is in the menu before the token works: its page is where the zone is set up")
 	}
-	if _, body, _ = b.get("/admin/dns"); !strings.Contains(body, "Not set up yet") {
-		t.Errorf("the page says what is missing:\n%s", body)
+	_, body, _ = b.get("/admin/dns")
+	for _, want := range []string{"Not set up yet", "Set up DNS at Cloudflare", "Edit zone DNS", `name="op" value="setup"`, `name="zone"`, `name="api_token" type="password"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the page of a zone not set up lacks %q:\n%s", want, body)
+		}
 	}
 
-	if code, body, _ := b.post("/admin/services", url.Values{"listener": {"dns"}, "s_zone": {"example.com"}, "s_api_token": {"tok"}}); code != http.StatusSeeOther {
-		t.Fatalf("save the zone: %d\n%s", code, extractAlert(body))
+	// the zone is set up on the page itself: what Cloudflare refuses is said,
+	// and kept to be put right; a token it takes opens the zone
+	if code, body, _ := b.post("/admin/dns", url.Values{"op": {"setup"}, "listener": {"dns"}, "zone": {"example.com"}}); code == http.StatusSeeOther || !strings.Contains(body, "Paste the API token") {
+		t.Fatalf("set up without a token: %d\n%s", code, extractAlert(body))
+	}
+	code, body, _ := b.post("/admin/dns", url.Values{"op": {"setup"}, "listener": {"dns"}, "zone": {"https://www.Example.com/"}, "api_token": {"wrong"}})
+	if code == http.StatusSeeOther || !strings.Contains(body, "Cloudflare does not take them") || strings.Contains(body, "wrong") ||
+		!strings.Contains(body, `value="example.com"`) || !strings.Contains(body, "paste a new one to change it") || !strings.Contains(body, "Save and check again") {
+		t.Fatalf("set up with a token Cloudflare refuses: %d\n%s", code, body)
+	}
+	if a.dnsWorking() || f.find("TXT", "example.com") != nil {
+		t.Fatal("a zone whose token Cloudflare refuses is not kept")
+	}
+	if code, body, _ := b.post("/admin/dns", url.Values{"op": {"setup"}, "listener": {"dns"}, "zone": {"example.com"}, "api_token": {"tok"}}); code != http.StatusSeeOther {
+		t.Fatalf("set up the zone: %d\n%s", code, extractAlert(body))
+	}
+	if !a.dnsWorking() {
+		t.Fatal("the zone works once Cloudflare takes its token")
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for (f.find("TXT", "example.com") == nil || f.find("A", "example.com") == nil) && time.Now().Before(deadline) {
@@ -146,8 +167,8 @@ func TestDNSPage(t *testing.T) {
 	}
 
 	_, body, _ = b.get("/admin/dns")
-	if !a.adminSectionShown("/admin/dns") {
-		t.Error("the DNS section is in the menu once the token works")
+	if strings.Contains(body, `name="op" value="setup"`) {
+		t.Error("a zone that works is not asked for its settings again")
 	}
 	for _, want := range []string{"mail.example.com", "priority 10", "203.0.113.7", "in place", "needed: Mail: SPF"} {
 		if !strings.Contains(body, want) {

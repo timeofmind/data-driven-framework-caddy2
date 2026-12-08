@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/timeofmind/data-driven-framework-go/listener"
+	"github.com/timeofmind/data-driven-framework-go/routing"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
 	webux "github.com/timeofmind/data-driven-framework-go/web-ux"
 	"github.com/timeofmind/data-driven-framework-listeners/endpoint"
@@ -58,14 +59,43 @@ var (
 	googleVerifyTries = 6
 )
 
+// googleDefaultName is the name of the google listener the handler adds.
+const googleDefaultName = "google"
+
+// googleRoute gives a live app's routing a google listener unless it names
+// one of its own: Stats → Google is every live app's, there to be set up
+// from its page. Its site is the app's public address. A staging copy is
+// given none, so a preview never counts into the live site's figures.
+func googleRoute(rt *routing.Routing, cfg Config) {
+	if rt == nil || cfg.Staging != "" || googleListenerIn(rt) != "" {
+		return
+	}
+	name := googleDefaultName
+	if _, taken := rt.Listeners[name]; taken {
+		name = "dd_google" // the app has a listener of another type by that name
+	}
+	if rt.Listeners == nil {
+		rt.Listeners = map[string]listener.Config{}
+	}
+	settings := map[string]string{}
+	if site := strings.TrimSpace(cfg.BaseURL); site != "" {
+		settings["site"] = site
+	}
+	rt.Listeners[name] = listener.Config{Name: name, Type: google.Type, Settings: settings}
+}
+
 // googleListenerName is the routing's google listener: the one named google,
 // else the first by name. "": the app has none, and no Google page.
 func googleListenerName(reg *runtime.Registry) string {
-	if reg.Routing == nil {
+	return googleListenerIn(reg.Routing)
+}
+
+func googleListenerIn(rt *routing.Routing) string {
+	if rt == nil {
 		return ""
 	}
 	var names []string
-	for name, cfg := range reg.Routing.Listeners {
+	for name, cfg := range rt.Listeners {
 		if cfg.Type == google.Type {
 			if name == "google" {
 				return name
@@ -326,7 +356,11 @@ type googlePage struct {
 	SearchProperty     string
 	Search             googleSearch
 	SearchWant, Method string
-	Figures            map[string]any // the google-figures component's data; nil: nothing to draw yet
+	// DNSSetup is where the site's domain is set up at Cloudflare, when the
+	// DNS page does not keep it yet: Search Console then has the site's one
+	// address, where with the zone it would have the whole domain.
+	DNSSetup, Domain string
+	Figures          map[string]any // the google-figures component's data; nil: nothing to draw yet
 }
 
 func (a *App) googleManage(rq *request) bool {
@@ -378,6 +412,9 @@ func (a *App) googleAdmin(rq *request) error {
 	}
 	if id != "" && secret != "" {
 		pg.ConnectURL = a.url(googleConnectPath)
+	}
+	if method, _, want := a.googleSearchWant(s); method == "META" && a.dnsPath != "" && !pg.Staging {
+		pg.DNSSetup, pg.Domain, pg.SearchWant = a.url(a.dnsPath), google.Domain(s["site"]), want
 	}
 	pg.Connected, pg.Account = s["refresh_token"] != "", s["account_email"]
 	pg.Property, pg.SearchProperty = s["property"], s["search_property"]
@@ -846,6 +883,9 @@ func (a *App) startGoogle(ctx context.Context, after time.Duration) {
 	case <-ctx.Done():
 		return
 	case <-time.After(after):
+	}
+	if ctx.Err() != nil {
+		return
 	}
 	s := a.googleSettings()
 	if s["refresh_token"] == "" {

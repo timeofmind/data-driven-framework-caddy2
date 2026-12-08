@@ -73,7 +73,10 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
   names a log store (an `elasticsearch` listener with `role: append`): the distinct lines the app's nodes wrote in
   the last 14 days, read by that listener with the key it writes with (`/_dd/logs`). See the framework's
   `docs/stats.md`.
-- **Stats → Google** (`/admin/stats/google`, under **Stats**), when the routing names a `google` listener: the
+- **Stats → Google** (`/admin/stats/google`, under **Stats**), every live app's: a routing that names no `google`
+  listener is given one by the handler (`google`, its `site` the app's `base_url`; a staging copy none). Where the
+  DNS page does not keep the site's domain yet the page says so and leads there, and a zone that begins to work
+  has the site verified again, as a domain. The
   site's Google Analytics tag and, with a Google account connected, its Analytics and Search Console figures
   (`/_dd/google/figures`, each of Google's answers kept an hour on the node). A measurement ID puts the framework's
   own tag on every page a visitor sees — not the admin area's, an error page, a staging copy's or a signed-in
@@ -107,9 +110,13 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
   where the hosting reads them for the app's edge site. An app's own page at that path
   keeps it; the server's is then at `/admin/_bot-protection`.
 - **DNS** (`/admin/dns`, with a `cloudflare` listener no class is routed to — a live
-  app's `routing/dns.yaml`): in the menu once the zone and API token given on Service
-  Configuration work. It shows the zone's records as Cloudflare holds them, read on each
-  visit, and adds, edits and deletes them there; the listener's `records` (what the app
+  app's `routing/dns.yaml`): in a live app's menu from the start. Until Cloudflare takes
+  the zone's settings the page says how to set the domain up there (its DNS at
+  Cloudflare, an API token for the zone alone) and asks for the zone and the token
+  itself — Service Configuration's authority, kept sealed where that page keeps them,
+  and Cloudflare is asked at once whether it takes them. Then it shows the zone's
+  records as Cloudflare holds them, read on each visit, and adds, edits and deletes
+  them there; the listener's `records` (what the app
   needs: its mail's SPF and DKIM, its domain's address) are put in place by the leader
   once the token works (each a question to the zone's listener, `Registry.Ask` with its
   action: `verify`, `list`, `put`, `delete`, `check`, `fulfil`), each once (`FrameworkDnsAdded`, `dd_dns_added`), so one an admin

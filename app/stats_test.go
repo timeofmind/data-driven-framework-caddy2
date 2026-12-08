@@ -109,7 +109,7 @@ emits:
 	code, body, _ := owner.get(statsServerPath)
 	if code != http.StatusOK || !strings.Contains(body, "<h1>Server</h1>") || !strings.Contains(body, `data-dd-c="node-stats"`) || !strings.Contains(body, `"url":"/_dd/stats/now"`) ||
 		!strings.Contains(body, `data-dd-c="node-hours"`) || !strings.Contains(body, `"heap_max":`) || !strings.Contains(body, `"node":"`+h.Node+`"`) ||
-		!strings.Contains(body, `<summary>Stats</summary><div class="admin-sub-menu"><a href="/admin/stats/server" class="active">Server</a><a href="/admin/stats/waiting">Waiting saves</a></div>`) || !strings.Contains(body, `"waiting":"/admin/stats/waiting"`) ||
+		!strings.Contains(body, `<summary>Stats</summary><div class="admin-sub-menu"><a href="/admin/stats/server" class="active">Server</a><a href="/admin/stats/waiting">Waiting saves</a><a href="/admin/stats/google">Google</a></div>`) || !strings.Contains(body, `"waiting":"/admin/stats/waiting"`) ||
 		!strings.Contains(body, `<a href="/admin/logs">Logs</a></div>`) || !strings.Contains(body, "/_dd/stats.") {
 		t.Fatalf("the Server page: %d\n%s", code, body)
 	}

@@ -19,10 +19,12 @@ import (
 
 // DNS: the admin page of an app keeping its domain's DNS at Cloudflare. A
 // cloudflare listener no class is routed to — a live app's routing/dns.yaml,
-// which the builder adds at publish — is the zone itself: once an admin gives
-// its zone and API token on Service Configuration and Cloudflare takes them,
-// the admin area has a DNS section showing the zone's records as Cloudflare
-// holds them (read on every visit) and changing them there directly.
+// which the builder adds at publish — is the zone itself. The admin area's
+// DNS section is there from the start: until Cloudflare takes a zone's
+// settings the page says how to set the domain up there and asks for the zone
+// and its API token itself (kept sealed where Service Configuration keeps
+// them); once it does, the page shows the zone's records as Cloudflare holds
+// them (read on every visit) and changes them there directly.
 //
 // The listener's `records` are what the app needs in the zone (its mail's
 // SPF and DKIM, its domain's address). The leader puts each in place once
@@ -79,12 +81,17 @@ type dnsState struct {
 
 func (a *App) dnsSet(name string, err error) {
 	a.dns.mu.Lock()
+	was, known := a.dns.errs[name]
 	a.dns.errs[name] = err
 	a.dns.mu.Unlock()
+	if err == nil && (!known || was != nil) {
+		// A zone that has just begun to work may be the site's: Search
+		// Console is then a domain property, proved through it (google.go).
+		go a.startGoogle(a.bg, 0)
+	}
 }
 
-// dnsWorking says whether some zone's token works: the DNS section is in the
-// menu then.
+// dnsWorking says whether some zone's token works.
 func (a *App) dnsWorking() bool {
 	if a.dns == nil {
 		return false
@@ -99,9 +106,11 @@ func (a *App) dnsWorking() bool {
 	return false
 }
 
-// adminSectionShown keeps the DNS section out of the menu until a token works.
+// adminSectionShown has the DNS section in a live app's menu from the start:
+// the page is where a zone is set up. A staging copy, which keeps no DNS,
+// has it only once a token works.
 func (a *App) adminSectionShown(u string) bool {
-	return a.dnsPath == "" || u != a.dnsPath || a.dnsWorking()
+	return a.dnsPath == "" || u != a.dnsPath || a.cfg.Staging == "" || a.dnsWorking()
 }
 
 // The zone is asked, never reached into: each thing the page and the leader
@@ -458,6 +467,9 @@ type dnsNeedRow struct {
 
 type dnsZoneView struct {
 	Listener, Zone, Problem string
+	// Setup is the zone's settings as they stand, asked for on the page while
+	// Cloudflare does not take them (nil: it does).
+	Setup *dnsSetup
 	// Done is what the page just put in place, FulfilError why it could not,
 	// NeedsNote how the zone stands with what the app needs, in words.
 	Done         []string
@@ -466,6 +478,74 @@ type dnsZoneView struct {
 	Needs        []dnsNeedRow
 	NeedProblems []string
 	Records      []dnsRow
+}
+
+// dnsSetup is what the page asks to set a zone up: its domain and its API
+// token. One the routing file gives is the file's, and shown as it is.
+type dnsSetup struct {
+	Zone                 string
+	ZoneFixed, HasToken  bool
+	TokenFixed, Reopened bool
+}
+
+func (a *App) dnsSetupOf(name string) *dnsSetup {
+	routed := a.Reg.Routing.Listeners[name].Settings
+	now := a.Reg.Settings(name)
+	return &dnsSetup{Zone: now["zone"], ZoneFixed: routed["zone"] != "", HasToken: now["api_token"] != "",
+		TokenFixed: routed["api_token"] != "" || routed["api_token_env"] != ""}
+}
+
+// setupDNS keeps the zone and API token an admin gives on the page, opens the
+// zone's listener with them and asks Cloudflare whether it takes them. It is
+// Service Configuration's to do, and kept where that page keeps settings.
+func (a *App) setupDNS(rq *request, name string) (string, error) {
+	if !a.dnsManage(rq) {
+		return "", errForbidden
+	}
+	ctx := rq.ctx()
+	st := a.dnsSetupOf(name)
+	zone := strings.ToLower(strings.TrimSpace(rq.r.PostFormValue("zone")))
+	zone = strings.TrimPrefix(strings.TrimPrefix(zone, "https://"), "http://")
+	zone = strings.TrimSuffix(strings.TrimPrefix(strings.TrimSuffix(zone, "/"), "www."), ".")
+	token := strings.TrimSpace(rq.r.PostFormValue("api_token"))
+	switch {
+	case !st.ZoneFixed && (zone == "" || !strings.Contains(zone, ".") || strings.ContainsAny(zone, " /:")):
+		return "", errors.New("Give the domain as Cloudflare lists it: example.com.")
+	case !st.TokenFixed && token == "" && !st.HasToken:
+		return "", errors.New("Paste the API token Cloudflare made for the domain.")
+	}
+	a.settingsMu.Lock()
+	var err error
+	if !st.ZoneFixed {
+		err = a.storeSetting(ctx, rq.p.ID, name, "zone", zone, false)
+	}
+	if err == nil && !st.TokenFixed && token != "" {
+		err = a.storeSetting(ctx, rq.p.ID, name, "api_token", token, true)
+	}
+	if err == nil {
+		values, _ := storedSettings(ctx, a.Reg, a.cfg.TokenKey, a.log)
+		err = a.reopen(ctx, name, values[name])
+	}
+	a.settingsMu.Unlock()
+	if err != nil {
+		return "", fmt.Errorf("The zone's settings could not be kept: %s", a.redactFor(name, err.Error()))
+	}
+	a.log.Info("DNS: a zone's settings were given on the DNS page", "by", rq.p.ID, "listener", name, "zone", a.Reg.Settings(name)["zone"])
+	cctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	got, err := a.dnsVerify(cctx, name)
+	a.dnsSet(name, err)
+	if err != nil {
+		return "", fmt.Errorf("The zone and token are kept, but Cloudflare does not take them: %s", a.redactFor(name, err.Error()))
+	}
+	a.kickDNS()
+	return "Cloudflare takes the token for " + got + ". The records the app needs are being put in place.", nil
+}
+
+// dnsManage says whether an admin may set a zone up: Service Configuration's
+// authority, the settings being its.
+func (a *App) dnsManage(rq *request) bool {
+	return rq.p != nil && rq.p.AdminAllowed(a.sectionLevel(servicesPath))
 }
 
 type dnsEdit struct {
@@ -481,6 +561,7 @@ type dnsDelete struct {
 
 type dnsPage struct {
 	Message, Error   string
+	Manage           bool // may set a zone up
 	Action, Services string
 	Zones            []dnsZoneView
 	Types            []string
@@ -501,7 +582,7 @@ func (a *App) dnsAdmin(rq *request) error {
 		return err
 	}
 	ctx := rq.ctx()
-	pg := &dnsPage{Action: a.url(a.dnsPath), Services: a.url(servicesPath), Types: dnsTypes}
+	pg := &dnsPage{Action: a.url(a.dnsPath), Services: a.url(servicesPath), Types: dnsTypes, Manage: a.dnsManage(rq)}
 	if rq.r.Method == http.MethodPost {
 		msg, err := a.saveDNS(rq)
 		var he *httpError
@@ -532,6 +613,7 @@ func (a *App) dnsAdmin(rq *request) error {
 		zv := dnsZoneView{Listener: name}
 		if err := a.Reg.Unconfigured(name); err != nil {
 			zv.Problem = "Not set up yet: " + err.Error()
+			zv.Setup = a.dnsSetupOf(name)
 			pg.Zones = append(pg.Zones, zv)
 			continue
 		}
@@ -544,6 +626,8 @@ func (a *App) dnsAdmin(rq *request) error {
 		a.dnsSet(name, err)
 		if err != nil {
 			zv.Problem = err.Error()
+			zv.Setup = a.dnsSetupOf(name)
+			zv.Setup.Reopened = true
 			pg.Zones = append(pg.Zones, zv)
 			continue
 		}
@@ -647,6 +731,9 @@ func (a *App) saveDNS(rq *request) (string, error) {
 	}
 	if !known {
 		return "", errStatus(http.StatusBadRequest, "no such zone")
+	}
+	if rq.r.PostFormValue("op") == "setup" {
+		return a.setupDNS(rq, name)
 	}
 	if err := a.Reg.Unconfigured(name); err != nil {
 		return "", err
