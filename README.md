@@ -73,6 +73,16 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
   names a log store (an `elasticsearch` listener with `role: append`): the distinct lines the app's nodes wrote in
   the last 14 days, read by that listener with the key it writes with (`/_dd/logs`). See the framework's
   `docs/stats.md`.
+- **Stats → Google** (`/admin/stats/google`, under **Stats**), when the routing names a `google` listener: the
+  site's Google Analytics tag and, with a Google account connected, its Analytics and Search Console figures
+  (`/_dd/google/figures`, each of Google's answers kept an hour on the node). A measurement ID puts the framework's
+  own tag on every page a visitor sees — not the admin area's, an error page, a staging copy's or a signed-in
+  admin's — and opens the page policy to Google's hosts only while the tag is on; a bar asks the visitor first
+  (`ask`, `regional` by `CF-IPCountry` or `X-Country-Code`, or `none`). **Connect Google** (`/_dd/google/connect`,
+  back at `/_dd/google/callback`) keeps the account's grant sealed, chooses the stream that is the site's own and
+  verifies the site for Search Console: by a TXT record through the zone the DNS page keeps, else by a meta tag on
+  the home page. Every admin sees the page; connecting and its settings ask for Service Configuration's authority,
+  and the listener is not listed there. See the framework's `docs/google-site-services.md`.
 - **Data Manager** (`/admin/data`, under **Advanced** in the admin navigation, beside Service Configuration): every
   record type of the app's model with its fields (label, type, length, what the model
   says of each); a field whose values are unique opens a search, the value is looked up
@@ -336,6 +346,10 @@ for the Media page; absent on a self-hosted app), and `DD_MEDIA_PUBLIC`, where t
 library's files are served from: its origin is added to the pages' `img-src`, so a
 picture the image listener drew or an admin uploaded shows (without it the browser
 refuses any picture not on the app's own origin or in `image_hosts`).
+`DD_GOOGLE_CLIENT_ID` and `DD_GOOGLE_CLIENT_SECRET` are the hosting's Google OAuth client
+for Stats → Google: an owner connects their Google account with it, and it is never
+stored. Its redirect address is the app's own `/_dd/google/callback`. Without them the
+page asks the owner for a client of their own.
 
 The handler answers its pages' paths, `/signup`, `/login`, `/logout`, `/me`, `/forgot`
 and `/reset` (password reset is the app's own: a class of reset codes named by

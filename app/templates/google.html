@@ -1,0 +1,139 @@
+{{/*
+  Stats → Google: the admin page of an app whose routing names a google
+  listener (google.go in the server; the framework's
+  docs/google-site-services.md). It shows the site's Analytics and Search
+  Console figures, drawn in the browser from what the server says
+  (stats.js, the google-figures component), and keeps the tag's settings and
+  the connected Google account. The server fills it; nothing here is written
+  per app.
+*/}}
+{{define "google"}}{{template "head" .}}{{$d := .Data}}{{$csrf := .CSRF}}
+<div class="card">
+  <h1>Google</h1>
+  <p class="muted">Visitors and page views, counted by Google Analytics, and how the site is found in Google Search. The app counts none of this itself: the figures are Google's, read each time for the account connected here.</p>
+  {{if $d.Message}}<p class="notice">{{$d.Message}}</p>{{end}}
+  {{if $d.Error}}<p class="alert">{{$d.Error}}</p>{{end}}
+  {{if $d.Staging}}<p class="notice">This is a staging copy: it has no tag on its pages and asks Google nothing.</p>{{end}}
+</div>
+
+{{if $d.Figures}}
+<section class="card dd-google-figures">
+  <div data-dd-c="google-figures"><script type="application/json" data-dd-data>{{$d.Figures}}</script>
+    <p class="muted">Google is being asked.</p>
+  </div>
+</section>
+{{else if not $d.Connected}}
+<div class="card">
+  <h2>No figures yet</h2>
+  <p>{{if $d.MeasurementID}}{{if $d.TagOff}}The tag is off, so nothing is being counted.{{else}}The tag for <code>{{$d.MeasurementID}}</code> is on the site's pages, and Google Analytics is counting. To see the figures here, connect the Google account that holds the property.{{end}}{{else}}Nothing is being counted. Connect a Google account, or type in a measurement ID, to begin.{{end}}</p>
+  {{if not $d.Manage}}<p class="help">An owner connects Google and sets the tag.</p>{{end}}
+</div>
+{{end}}
+
+{{if $d.Manage}}
+<div class="card">
+  <h2>Google account</h2>
+  {{if $d.Connected}}
+  <div class="dd-google-state">
+    <p><span class="tag tag-info">Connected</span> {{if $d.Account}}as <strong>{{$d.Account}}</strong>{{end}}</p>
+    <form method="post" action="{{$d.Action}}">
+      <input type="hidden" name="_csrf" value="{{$csrf}}"><input type="hidden" name="op" value="disconnect">
+      <button class="btn small ghost" type="submit">Disconnect</button>
+    </form>
+  </div>
+  <p class="help">Disconnecting ends the app's access at Google and forgets it here. The tag stays on the pages and keeps counting. Another owner can connect their own account at any time, which takes this one's place.</p>
+  <ul class="dd-google-steps">
+    <li><strong>Analytics</strong>
+      <div>
+        {{if $d.Property}}<p>The figures are read from <code>{{$d.Property}}</code>{{if $d.MeasurementID}}, whose stream is <code>{{$d.MeasurementID}}</code>{{end}}. {{if not $d.Choosing}}<a href="{{$d.Action}}?choose=1">Change</a>{{end}}</p>
+        {{else}}<p>No property is chosen yet.</p>{{end}}
+        {{if $d.Choosing}}
+        {{if $d.PropertiesError}}<p class="alert">{{$d.PropertiesError}}</p>{{end}}
+        {{if $d.Properties}}
+        <form method="post" action="{{$d.Action}}" class="form">
+          <input type="hidden" name="_csrf" value="{{$csrf}}"><input type="hidden" name="op" value="property">
+          <label>The account's properties
+            <select name="property">{{range $d.Properties}}<option value="{{.Value}}"{{if .Chosen}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+          </label>
+          <div class="actions"><button class="btn small" type="submit">Use this one</button></div>
+        </form>
+        {{else if not $d.PropertiesError}}<p class="help">The account has no property with a web stream yet.</p>{{end}}
+        {{if $d.Accounts}}
+        <form method="post" action="{{$d.Action}}" class="form">
+          <input type="hidden" name="_csrf" value="{{$csrf}}"><input type="hidden" name="op" value="create">
+          <label>Or make a new property for {{$d.Site}} in
+            <select name="account">{{range $d.Accounts}}<option value="{{.Value}}">{{.Label}}</option>{{end}}</select>
+          </label>
+          <div class="actions"><button class="btn small ghost" type="submit">Create</button></div>
+        </form>
+        {{else if not $d.PropertiesError}}<p class="help">The account has no Google Analytics account yet. Make one at analytics.google.com, then come back.</p>{{end}}
+        {{end}}
+      </div>
+    </li>
+    <li><strong>Search Console</strong>
+      <div>
+        {{if and $d.SearchProperty (eq $d.SearchProperty $d.SearchWant)}}
+        <p><span class="tag tag-info">Verified</span> <code>{{$d.SearchProperty}}</code> is in the account's Search Console.</p>
+        {{else}}
+        {{if $d.SearchProperty}}<p>Search Console has <code>{{$d.SearchProperty}}</code>, which is no longer the site's address.</p>{{end}}
+        {{if eq $d.Search.State "waiting"}}<p><span class="tag tag-pending">Waiting</span> The proof is in place and Google does not see it yet. The server asks again every ten minutes for an hour.</p><p class="help">{{$d.Search.Detail}}</p>
+        {{else if eq $d.Search.State "failed"}}<p class="alert">{{$d.Search.Detail}}</p>
+        {{else if not $d.SearchWant}}<p class="help">The site has no address yet, so there is nothing to verify.</p>
+        {{else}}<p>The site is not verified for Search Console yet.</p>{{end}}
+        {{if $d.SearchWant}}
+        <p class="help">{{if eq $d.Method "DNS_TXT"}}Its domain is proved to Google with a TXT record, which the server puts in the zone the DNS page keeps. The property is <code>{{$d.SearchWant}}</code>: every address of the domain.{{else}}Its address is proved to Google with a meta tag the server puts on the home page. The property is <code>{{$d.SearchWant}}</code>.{{end}}</p>
+        <form method="post" action="{{$d.Action}}">
+          <input type="hidden" name="_csrf" value="{{$csrf}}"><input type="hidden" name="op" value="search">
+          <button class="btn small" type="submit">{{if $d.Search.State}}Check again{{else}}Verify the site{{end}}</button>
+        </form>
+        {{end}}
+        {{end}}
+      </div>
+    </li>
+  </ul>
+  {{else}}
+  {{if $d.ConnectURL}}
+  <p>Connect the Google account that holds, or is to hold, this site's Analytics property. Google asks you to let the app see and set up your Google Analytics and Search Console; the app keeps that access sealed, and you can end it here at any time.</p>
+  <div class="actions"><a class="btn" href="{{$d.ConnectURL}}">Connect Google</a></div>
+  {{else if $d.Hosted}}
+  <p class="help">Connecting is not available just now.</p>
+  {{end}}
+  {{if not $d.Hosted}}
+  <details{{if not $d.ConnectURL}} open{{end}}>
+    <summary>The Google OAuth client</summary>
+    <p class="help">Connecting needs an OAuth client of your own at Google: in the Google Cloud console make a project, enable the Google Analytics Admin API, the Google Analytics Data API, the Search Console API and the Site Verification API, and make an OAuth client of the kind “Web application” with this redirect address: <code>{{$d.Callback}}</code>. A project left in “Testing” loses its access after seven days.</p>
+    <form method="post" action="{{$d.Action}}" class="form">
+      <input type="hidden" name="_csrf" value="{{$csrf}}"><input type="hidden" name="op" value="client">
+      <label>Client ID <input type="text" name="client_id" value="{{$d.ClientID}}" autocomplete="off" spellcheck="false"></label>
+      <label>Client secret <input type="password" name="client_secret" value="" autocomplete="off" placeholder="{{if $d.HasSecret}}kept — type a new one to change it{{end}}"></label>
+      <div class="actions"><button class="btn small" type="submit">Save the client</button></div>
+    </form>
+  </details>
+  {{end}}
+  {{end}}
+</div>
+
+<form method="post" action="{{$d.Action}}" class="card form">
+  <input type="hidden" name="_csrf" value="{{$csrf}}"><input type="hidden" name="op" value="tag">
+  <h2>The tag</h2>
+  <p class="help">One script of the app's own on every page a visitor sees. It tells Google Analytics of each page view, with the page's address stripped of everything after the “?” but a campaign's own marks, and never who the visitor is. It is not on the admin area's pages or on error pages.</p>
+  <label>Measurement ID <input type="text" name="measurement_id" value="{{$d.MeasurementID}}" placeholder="G-XXXXXXXXXX" autocomplete="off" spellcheck="false" pattern="[Gg]-[A-Za-z0-9]+"></label>
+  <p class="help">Google Analytics shows it under Admin → Data streams. Choosing a property above fills it in.</p>
+  <label>The tag is
+    <select name="tag"><option value="on"{{if not $d.TagOff}} selected{{end}}>On, once there is a measurement ID</option><option value="off"{{if $d.TagOff}} selected{{end}}>Off</option></select>
+  </label>
+  <label>Before cookies are used to count a visitor
+    <select name="consent">
+      <option value="ask"{{if eq $d.Consent "ask"}} selected{{end}}>Ask every visitor</option>
+      <option value="regional"{{if eq $d.Consent "regional"}} selected{{end}}>Ask where the law requires it (the EEA, the UK, Switzerland)</option>
+      <option value="none"{{if eq $d.Consent "none"}} selected{{end}}>Do not ask</option>
+    </select>
+  </label>
+  <p class="help">A visitor who is asked sees a small bar with Accept and Decline, and their answer is kept for a year. Until they accept, Google gets a count without cookies. “Do not ask” is for an owner who has made sure the law does not ask it of them. {{if $d.Privacy}}The bar links your <a href="{{$d.Privacy}}">privacy page</a>, which should say that the site uses Google Analytics.{{else}}The site has no page at /privacy: a privacy policy that says the site uses Google Analytics is yours to write, and the bar links it once it is there.{{end}}</p>
+  <label class="check"><input type="checkbox" name="track_admins" value="yes"{{if $d.TrackAdmins}} checked{{end}}> Count signed-in admins too</label>
+  <p class="help">While the tag is on, the pages may load Google's script and send to Google's hosts (<code>{{$d.Hosts}}</code>); off, they may not. In the property's data stream at Google, turn off “Page changes based on browser history events” (Enhanced measurement → Page views): the app sends those page views itself, with the address stripped.</p>
+  <div class="actions"><button class="btn" type="submit">Save</button></div>
+</form>
+{{end}}
+{{.Need "dd" "stats"}}
+{{template "foot" .}}{{end}}

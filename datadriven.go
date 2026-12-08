@@ -163,7 +163,8 @@ func (h *Handler) Provision(ctx caddy.Context) error {
 		MediaURL:       os.Getenv("DD_MEDIA_URL"),
 		MediaToken:     os.Getenv("DD_MEDIA_TOKEN"),
 		MediaPublic:    os.Getenv("DD_MEDIA_PUBLIC"),
-		Logger:         ctx.Slogger(),
+		GoogleClientID: os.Getenv("DD_GOOGLE_CLIENT_ID"), GoogleClientSecret: os.Getenv("DD_GOOGLE_CLIENT_SECRET"),
+		Logger: ctx.Slogger(),
 		ClientIP: func(r *http.Request) string {
 			if v, ok := caddyhttp.GetVar(r.Context(), caddyhttp.ClientIPVarKey).(string); ok {
 				return v

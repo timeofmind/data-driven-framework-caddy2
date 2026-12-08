@@ -130,6 +130,11 @@ type Config struct {
 	// pictures from there — a picture the image listener drew, a file an admin
 	// put in the library — as from the app's own origin.
 	MediaPublic string
+	// GoogleClientID and GoogleClientSecret are the hosting's Google OAuth
+	// client (the node's DD_GOOGLE_CLIENT_ID and DD_GOOGLE_CLIENT_SECRET):
+	// what an owner connects their Google account with on Stats → Google.
+	// Without them the page asks the owner for a client of their own.
+	GoogleClientID, GoogleClientSecret string
 
 	// ClientIP returns the client address for rate limiting; defaults to RemoteAddr.
 	ClientIP func(*http.Request) string
@@ -199,8 +204,14 @@ type App struct {
 	// through this node now (stats.go).
 	statsPath, logsPath string
 	liveConns           atomic.Int64
-	lookMu              sync.Mutex
-	look                *lookState
+	// googlePath is where Stats → Google is ("": the routing names no google
+	// listener), googleName that listener, google what this node holds of
+	// Google's answers; privacyAt is the app's privacy page ("": none), which
+	// the consent bar links (google.go).
+	googlePath, googleName, privacyAt string
+	google                            *googleState
+	lookMu                            sync.Mutex
+	look                              *lookState
 	// agentPath is where Sales Agent is ("": the app has no support window).
 	agentPath    string
 	agentMu      sync.Mutex
@@ -504,7 +515,22 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 			logsAt = logsPathTaken // the app's own page there stays the app's
 		}
 	}
-	adminSections, err := loadAdminSections(cfg.AppDir, pages, adminsAt, signinAt, protectAt, dnsAt, checkoutAt, agentAt, lookAt, dataAt, statsAt, logsAt)
+	// Stats → Google is there when the routing names a google listener
+	// (google.go).
+	googleAt := ""
+	a.google = &googleState{figures: map[string]googleKept{}}
+	if a.googleName = googleListenerName(reg); a.googleName != "" {
+		googleAt = googlePath
+		if p, _ := pages.Match(googlePath); p != nil {
+			googleAt = googlePathTaken // the app's own page there stays the app's
+		}
+	}
+	for _, at := range []string{"/privacy", "/privacy-policy"} {
+		if p, _ := pages.Match(at); p != nil && a.privacyAt == "" {
+			a.privacyAt = at
+		}
+	}
+	adminSections, err := loadAdminSections(cfg.AppDir, pages, adminsAt, signinAt, protectAt, dnsAt, checkoutAt, agentAt, lookAt, dataAt, statsAt, logsAt, googleAt)
 	if err != nil {
 		cancel()
 		reg.Close()
@@ -516,6 +542,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	a.lookPath = lookAt
 	a.dataPath = dataAt
 	a.statsPath, a.logsPath = statsAt, logsAt
+	a.googlePath = googleAt
 	for _, n := range reg.ClassNames() {
 		if frameworkClass(n) {
 			continue
@@ -565,9 +592,11 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	a.site, err = webux.New(webux.Options{
 		Engine: a.engine, Name: man.Name, Tagline: man.Tagline, Nav: man.Nav, ThemeDir: man.ThemeDir(), MobileDir: man.MobileDir(), Layout: man.Layout,
 		Signup: a.auth != nil && man.signupEnabled(), Reset: a.resetEnabled(), Log: cfg.Logger,
-		Upload: a.uploadView, UploadInfo: a.uploadInfo, AdminSections: adminNav(adminSections, dataAt, statsAt, logsAt), AdminNotices: a.adminNotices, AdminSectionShown: a.adminSectionShown,
+		Upload: a.uploadView, UploadInfo: a.uploadInfo, AdminSections: adminNav(adminSections, dataAt, statsAt, logsAt, googleAt), AdminNotices: a.adminNotices, AdminSectionShown: a.adminSectionShown,
 		SupportOn:    a.agentOn,
 		Look:         a.lookOverlay,
+		Analytics:    a.analyticsFor,
+		Meta:         a.headMeta,
 		SolverScript: cfg.BotDefence, ChallengeHeader: challengeHeader, ChallengeValue: challengeValue,
 		Templates: serverTemplates(),
 		Watch: func(n int) (<-chan runtime.Notice, func()) {
@@ -611,6 +640,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	go a.watchSettings()
 	a.Reg.Connections = func() int { return int(a.liveConns.Load()) }
 	go a.keepHours(a.bg) // each node keeps a summary of its own hours (stats.go)
+	go a.startGoogle(a.bg, 2*time.Minute)
 	if a.auth != nil {
 		go a.forgetOldLinks(a.bg) // a link's address held past its time by a node that stopped
 	}
@@ -843,6 +873,12 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 		a.wrap(rq, a.statsNow)
 	case path == logsAskPath && a.logsPath != "":
 		a.wrap(rq, a.logsAsk)
+	case path == googleConnectPath && a.googlePath != "":
+		a.wrap(rq, a.googleConnect)
+	case path == googleCallbackPath && a.googlePath != "":
+		a.wrap(rq, a.googleReturn)
+	case path == googleFiguresPath && a.googlePath != "":
+		a.wrap(rq, a.googleFigures)
 	case parts[0] == "_dd" && len(parts) == 2:
 		if !a.site.ServeScript(a.webRequest(rq), parts[1]) {
 			http.NotFound(w, r)
@@ -867,6 +903,8 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 		http.Redirect(w, r, a.url(a.statsPath), http.StatusSeeOther) // the menu's own address: its first page
 	case a.logsPath != "" && path == a.logsPath:
 		a.wrap(rq, a.logsAdmin)
+	case a.googlePath != "" && path == a.googlePath:
+		a.wrap(rq, a.googleAdmin)
 	case path == mediaPath:
 		a.wrap(rq, a.mediaAdmin)
 	case a.protectPath != "" && path == a.protectPath:
@@ -1284,10 +1322,14 @@ const amazonPayHosts = "https://static-na.payments-amazon.com https://static-eu.
 // and open (ticked and given its keys on Payment Checkout), Amazon Pay's
 // hosts for its button. No page may frame the app's, but those of FramedBy.
 func (a *App) csp() string {
-	if len(a.cfg.FramedBy) == 0 {
-		return a.cspAlone()
+	p := a.cspAlone()
+	if a.googleTagOn() { // the Google tag's hosts, only while the tag is on (google.go)
+		p = withGoogleTag(p)
 	}
-	return strings.Replace(a.cspAlone(), "frame-ancestors 'none'", "frame-ancestors "+strings.Join(a.cfg.FramedBy, " "), 1)
+	if len(a.cfg.FramedBy) == 0 {
+		return p
+	}
+	return strings.Replace(p, "frame-ancestors 'none'", "frame-ancestors "+strings.Join(a.cfg.FramedBy, " "), 1)
 }
 
 func (a *App) cspAlone() string {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/timeofmind/data-driven-framework-listeners/google"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -126,7 +127,7 @@ func configurableOf(rt *routing.Routing, activated map[string]string) []string {
 		if sources[name] {
 			continue
 		}
-		if info, ok := infos[cfg.Type]; !ok || info.Private || cfg.Type == listener.SigninType { // signin has its own page
+		if info, ok := infos[cfg.Type]; !ok || info.Private || cfg.Type == listener.SigninType || cfg.Type == google.Type { // signin and google have their own pages
 			continue
 		}
 		out = append(out, name)
