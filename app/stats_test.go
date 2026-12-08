@@ -73,8 +73,10 @@ emits:
 	bea.signup("bea@example.com", "Bea")
 
 	// a node's hour: kept as a record, and said to the log store
-	a.Reg.SampleHour(time.Date(2026, 12, 8, 9, 30, 0, 0, time.UTC))
-	h := a.Reg.SampleHour(time.Date(2026, 12, 8, 10, 0, 5, 0, time.UTC))
+	// hours after the present: the node's own sample at start is already in this one
+	next := time.Now().UTC().Truncate(time.Hour).Add(2 * time.Hour)
+	a.Reg.SampleHour(next.Add(30 * time.Minute))
+	h := a.Reg.SampleHour(next.Add(time.Hour + 5*time.Second))
 	if h == nil {
 		t.Fatal("no hour ended")
 	}
