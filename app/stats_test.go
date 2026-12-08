@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -108,7 +109,7 @@ emits:
 	code, body, _ := owner.get(statsServerPath)
 	if code != http.StatusOK || !strings.Contains(body, "<h1>Server</h1>") || !strings.Contains(body, `data-dd-c="node-stats"`) || !strings.Contains(body, `"url":"/_dd/stats/now"`) ||
 		!strings.Contains(body, `data-dd-c="node-hours"`) || !strings.Contains(body, `"heap_max":`) || !strings.Contains(body, `"node":"`+h.Node+`"`) ||
-		!strings.Contains(body, `<summary>Stats</summary><div class="admin-sub-menu"><a href="/admin/stats/server" class="active">Server</a></div>`) ||
+		!strings.Contains(body, `<summary>Stats</summary><div class="admin-sub-menu"><a href="/admin/stats/server" class="active">Server</a><a href="/admin/stats/waiting">Waiting saves</a></div>`) || !strings.Contains(body, `"waiting":"/admin/stats/waiting"`) ||
 		!strings.Contains(body, `<a href="/admin/logs">Logs</a></div>`) || !strings.Contains(body, "/_dd/stats.") {
 		t.Fatalf("the Server page: %d\n%s", code, body)
 	}
@@ -142,6 +143,40 @@ emits:
 	}
 	if n := now.Nodes[0]; !n.Answered || n.Figures.Memory.Heap == 0 || n.Figures.Started.IsZero() || n.Figures.Records == 0 || n.Figures.ByClass["Member"] == 0 || len(n.Figures.Listeners) == 0 {
 		t.Errorf("the node now: %+v", n)
+	}
+
+	// Waiting saves: the owners'; every node's lists, and an action on a save
+	if code, _, _ := bea.get(waitingPath); code != http.StatusForbidden {
+		t.Fatalf("a member at Waiting saves: %d", code)
+	}
+	if code, _, _ := bea.get(waitingAskPath); code != http.StatusForbidden {
+		t.Fatalf("a member asking what waits: %d", code)
+	}
+	code, body, _ = owner.get(waitingPath)
+	if code != http.StatusOK || !strings.Contains(body, "<h1>Waiting saves</h1>") || !strings.Contains(body, `data-dd-c="waiting-saves"`) || !strings.Contains(body, `"url":"/_dd/waiting"`) ||
+		!strings.Contains(body, `<a href="/admin/stats/waiting" class="active">Waiting saves</a>`) {
+		t.Fatalf("the Waiting saves page: %d\n%s", code, body)
+	}
+	code, body, _ = owner.get(waitingAskPath)
+	var waiting struct {
+		Nodes []struct {
+			Answered bool
+			Waiting  []json.RawMessage
+			Parked   []json.RawMessage
+		}
+	}
+	if err := json.Unmarshal([]byte(body), &waiting); err != nil || code != http.StatusOK || len(waiting.Nodes) != 1 || !waiting.Nodes[0].Answered {
+		t.Fatalf("what waits: %d %v\n%s", code, err, body)
+	}
+	tok := owner.csrf(waitingPath)
+	if code, body, _ := owner.post(waitingAskPath, url.Values{"_csrf": {tok}, "action": {"drop"}, "listener": {"db"}, "entry": {"nothing"}}); code != http.StatusUnprocessableEntity {
+		t.Fatalf("dropping a database's save: %d %s", code, body)
+	}
+	if code, body, _ := owner.post(waitingAskPath, url.Values{"_csrf": {tok}, "action": {"burn"}, "listener": {"db"}}); code != http.StatusBadRequest {
+		t.Fatalf("an action there is none of: %d %s", code, body)
+	}
+	if code, body, _ := owner.post(waitingAskPath, url.Values{"_csrf": {tok}, "action": {"forget"}, "listener": {"mail"}, "position": {"99"}}); code != http.StatusUnprocessableEntity || !strings.Contains(body, "nothing is parked") {
+		t.Fatalf("dropping a parked save there is none of: %d %s", code, body)
 	}
 
 	// Logs: the owners'; its question put to the logs listener

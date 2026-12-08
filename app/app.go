@@ -210,9 +210,11 @@ type App struct {
 	// Google's answers; privacyAt is the app's privacy page ("": none), which
 	// the consent bar links (google.go).
 	googlePath, googleName, privacyAt string
-	google                            *googleState
-	lookMu                            sync.Mutex
-	look                              *lookState
+	// waitingPath is where Stats → Waiting saves is (stats.go).
+	waitingPath string
+	google      *googleState
+	lookMu      sync.Mutex
+	look        *lookState
 	// agentPath is where Sales Agent is ("": the app has no support window).
 	agentPath    string
 	agentMu      sync.Mutex
@@ -509,6 +511,11 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	if p, _ := pages.Match(statsServerPath); p != nil {
 		statsAt = statsServerTaken // the app's own page there stays the app's
 	}
+	// Stats → Waiting saves is in every app's admin area (stats.go).
+	waitingAt := waitingPath
+	if p, _ := pages.Match(waitingPath); p != nil {
+		waitingAt = waitingPathTaken // the app's own page there stays the app's
+	}
 	logsAt := ""
 	if logsListenerName(reg) != "" {
 		logsAt = logsPath
@@ -531,7 +538,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 			a.privacyAt = at
 		}
 	}
-	adminSections, err := loadAdminSections(cfg.AppDir, pages, adminsAt, signinAt, protectAt, dnsAt, checkoutAt, agentAt, lookAt, dataAt, statsAt, logsAt, googleAt)
+	adminSections, err := loadAdminSections(cfg.AppDir, pages, adminsAt, signinAt, protectAt, dnsAt, checkoutAt, agentAt, lookAt, dataAt, statsAt, waitingAt, logsAt, googleAt)
 	if err != nil {
 		cancel()
 		reg.Close()
@@ -544,6 +551,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	a.dataPath = dataAt
 	a.statsPath, a.logsPath = statsAt, logsAt
 	a.googlePath = googleAt
+	a.waitingPath = waitingAt
 	for _, n := range reg.ClassNames() {
 		if frameworkClass(n) {
 			continue
@@ -593,7 +601,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	a.site, err = webux.New(webux.Options{
 		Engine: a.engine, Name: man.Name, Tagline: man.Tagline, Nav: man.Nav, ThemeDir: man.ThemeDir(), MobileDir: man.MobileDir(), Layout: man.Layout,
 		Signup: a.auth != nil && man.signupEnabled(), Reset: a.resetEnabled(), Log: cfg.Logger,
-		Upload: a.uploadView, UploadInfo: a.uploadInfo, AdminSections: adminNav(adminSections, dataAt, statsAt, logsAt, googleAt), AdminNotices: a.adminNotices, AdminSectionShown: a.adminSectionShown,
+		Upload: a.uploadView, UploadInfo: a.uploadInfo, AdminSections: adminNav(adminSections, dataAt, statsAt, waitingAt, logsAt, googleAt), AdminNotices: a.adminNotices, AdminSectionShown: a.adminSectionShown,
 		SupportOn:    a.agentOn,
 		Look:         a.lookOverlay,
 		Analytics:    a.analyticsFor,
@@ -872,6 +880,8 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 		a.mediaAPI(rq, strings.Split(strings.Trim(strings.TrimPrefix(path, mediaAPIPath), "/"), "/"))
 	case path == statsNowPath:
 		a.wrap(rq, a.statsNow)
+	case path == waitingAskPath:
+		a.wrap(rq, a.waitingAsk)
 	case path == logsAskPath && a.logsPath != "":
 		a.wrap(rq, a.logsAsk)
 	case path == googleConnectPath && a.googlePath != "":
@@ -902,6 +912,8 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 		a.wrap(rq, a.statsAdmin)
 	case path == statsPath && a.statsPath != "":
 		http.Redirect(w, r, a.url(a.statsPath), http.StatusSeeOther) // the menu's own address: its first page
+	case path == a.waitingPath:
+		a.wrap(rq, a.waitingAdmin)
 	case a.logsPath != "" && path == a.logsPath:
 		a.wrap(rq, a.logsAdmin)
 	case a.googlePath != "" && path == a.googlePath:

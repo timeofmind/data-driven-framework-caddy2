@@ -103,16 +103,16 @@ func TestDataManager(t *testing.T) {
 func TestAdminNav(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "admin.yaml"), []byte("sections:\n  - {label: Orders, path: /admin/orders}\n  - {path: /admin/data, level: 3}\n"), 0o644)
-	sections, err := loadAdminSections(dir, nil, adminsPath, "", "", "", "", "", "", dataPath, statsServerPath, "", "")
+	sections, err := loadAdminSections(dir, nil, adminsPath, "", "", "", "", "", "", dataPath, statsServerPath, waitingPath, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	nav := adminNav(sections, dataPath, statsServerPath, "", "")
-	if len(nav) != len(sections)-1 || nav[len(nav)-3].Label != "Orders" {
+	nav := adminNav(sections, dataPath, statsServerPath, waitingPath, "", "")
+	if len(nav) != len(sections)-2 || nav[len(nav)-3].Label != "Orders" {
 		t.Fatalf("the navigation: %+v", nav)
 	}
 	// Stats is a menu of its own, before Advanced: Server in it, every admin's
-	if st := nav[len(nav)-2]; st.Label != "Stats" || st.URL != statsServerPath || st.Level != 0 || len(st.Sub) != 1 || st.Sub[0].Label != "Server" {
+	if st := nav[len(nav)-2]; st.Label != "Stats" || st.URL != statsServerPath || st.Level != 0 || len(st.Sub) != 2 || st.Sub[0].Label != "Server" || st.Sub[1].Label != "Waiting saves" || st.Sub[1].Level != servicesLevel {
 		t.Fatalf("Stats: %+v", st)
 	}
 	adv := nav[len(nav)-1]
@@ -133,7 +133,7 @@ func TestAdminNav(t *testing.T) {
 func TestAdminSectionRolesLoaded(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "admin.yaml"), []byte("sections:\n  - {label: Content, path: /content, roles: [editor]}\n"), 0o644)
-	sections, err := loadAdminSections(dir, nil, adminsPath, "", "", "", "", "", "", dataPath, statsServerPath, "", "")
+	sections, err := loadAdminSections(dir, nil, adminsPath, "", "", "", "", "", "", dataPath, statsServerPath, waitingPath, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestAdminSectionRolesLoaded(t *testing.T) {
 		t.Fatalf("%+v", last)
 	}
 	os.WriteFile(filepath.Join(dir, "admin.yaml"), []byte("sections:\n  - {path: /admin/data, roles: [editor]}\n"), 0o644)
-	if _, err := loadAdminSections(dir, nil, adminsPath, "", "", "", "", "", "", dataPath, statsServerPath, "", ""); err == nil || !strings.Contains(err.Error(), "takes no roles") {
+	if _, err := loadAdminSections(dir, nil, adminsPath, "", "", "", "", "", "", dataPath, statsServerPath, waitingPath, "", ""); err == nil || !strings.Contains(err.Error(), "takes no roles") {
 		t.Fatalf("a server's section given a role: %v", err)
 	}
 }

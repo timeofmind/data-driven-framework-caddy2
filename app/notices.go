@@ -3,6 +3,8 @@ package app
 import (
 	"fmt"
 	"time"
+
+	webux "github.com/timeofmind/data-driven-framework-go/web-ux"
 )
 
 // noticeAfter is how long a destination must have refused an entry before
@@ -19,8 +21,14 @@ var noticeAfter = time.Minute
 // them; for any other listener (mail, a service), what it has not been able
 // to send. The changes named are the part the listener takes, and what is
 // said to wait behind it is what it will act on — not every save since.
-func (a *App) adminNotices() []string {
-	var out []string
+func (a *App) adminNotices() []webux.AdminNotice {
+	var out []webux.AdminNotice
+	see := func(text, linkText string) webux.AdminNotice {
+		if a.waitingPath == "" {
+			return webux.AdminNotice{Text: text}
+		}
+		return webux.AdminNotice{Text: text, Link: a.url(a.waitingPath), LinkText: linkText}
+	}
 	for _, s := range a.Reg.StuckEntries() {
 		if time.Since(s.Since) < noticeAfter {
 			continue // a moment's trouble mends itself
@@ -34,8 +42,8 @@ func (a *App) adminNotices() []string {
 			case s.Behind > 1:
 				behind = fmt.Sprintf(" %d more changes wait for it.", s.Behind)
 			}
-			out = append(out, fmt.Sprintf("Saved changes are not reaching the database “%s”. For %s it has refused a change (%s): %s.%s Nothing is lost — they are kept in the change log and stored once this is put right — but until then they are not in the database, and would go missing from the pages if the server restarted. Tell whoever runs this server.",
-				s.Listener, forText, s.Changes, s.Error, behind))
+			out = append(out, see(fmt.Sprintf("Saved changes are not reaching the database “%s”. For %s it has refused a change (%s): %s.%s Nothing is lost — they are kept in the change log and stored once this is put right — but until then they are not in the database, and would go missing from the pages if the server restarted. Tell whoever runs this server.",
+				s.Listener, forText, s.Changes, s.Error, behind), "See what waits"))
 			continue
 		}
 		what := s.Listener
@@ -49,11 +57,15 @@ func (a *App) adminNotices() []string {
 		case s.Behind > 1:
 			behind = fmt.Sprintf(" %d more wait for it.", s.Behind)
 		}
-		out = append(out, fmt.Sprintf("“%s” has not been able to send for %s (%s): %s.%s It is tried again later; nothing is lost — it is sent once this is put right, or set aside for whoever runs this server to replay or drop.",
-			what, forText, s.Changes, s.Error, behind))
+		out = append(out, see(fmt.Sprintf("“%s” has not been able to send for %s (%s): %s.%s It is tried again later; nothing is lost — it is sent once this is put right.",
+			what, forText, s.Changes, s.Error, behind), "See what waits, retry it or drop it"))
 	}
 	if n := len(a.Reg.ParkedEntries()); n > 0 {
-		out = append(out, fmt.Sprintf("%d change(s) could not be delivered to a service and were set aside (parked). Whoever runs this server can replay or drop them.", n))
+		what := "One save could not be sent to a listener and was set aside (parked)."
+		if n > 1 {
+			what = fmt.Sprintf("%d saves could not be sent to a listener and were set aside (parked).", n)
+		}
+		out = append(out, see(what, "Replay or drop them"))
 	}
 	return out
 }

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -38,6 +39,11 @@ const (
 	statsServerTaken = "/admin/_stats/server" // when the app has its own page there
 	statsNowPath     = "/_dd/stats/now"
 	logsPath         = "/admin/logs"
+	// Stats → Waiting saves (the framework's docs/waiting-saves.md): every
+	// app's, at the Services level; the page asks waitingAskPath.
+	waitingPath      = "/admin/stats/waiting"
+	waitingPathTaken = "/admin/_stats/waiting" // when the app has its own page there
+	waitingAskPath   = "/_dd/waiting"
 	logsPathTaken    = "/admin/_logs"
 	logsAskPath      = "/_dd/logs"
 	// hoursRoute is the name a node's hour is put on the routing layer under.
@@ -86,6 +92,9 @@ func (a *App) statsAdmin(rq *request) error {
 		return err
 	}
 	pg := &statsPage{Now: map[string]any{"url": a.url(statsNowPath), "every": 15}}
+	if a.waitingPath != "" && rq.p.AdminAllowed(a.sectionLevel(a.waitingPath)) {
+		pg.Now["waiting"] = a.url(a.waitingPath) // the count opens the page that lists them
+	}
 	hours, err := a.hoursSince(rq.ctx(), time.Now().Add(-hoursShown))
 	switch {
 	case err != nil:
@@ -282,4 +291,56 @@ func (a *App) dataRecordURL(class, id string) string {
 	}
 	pk := c.PKSlot().Name
 	return a.url(a.dataPath) + "?" + url.Values{"type": {c.Name}, "key": {pk}, "v." + pk: {id}}.Encode() + "#type-" + c.Name
+}
+
+// ---- Stats → Waiting saves ----
+
+type waitingPage struct {
+	Waiting map[string]any // the waiting-saves component's data: where to ask
+}
+
+func (a *App) waitingAdmin(rq *request) error {
+	if ok, err := a.adminSection(rq, a.waitingPath); !ok {
+		return err
+	}
+	a.site.Render(a.webRequest(rq), "waiting", "Waiting saves", &waitingPage{Waiting: map[string]any{"url": a.url(waitingAskPath)}})
+	return nil
+}
+
+// waitingAsk answers the page: GET, every node's waiting and parked saves
+// (each record with where it opens in the Data Manager); POST, an action on
+// one (action, node, listener, entry or position), done by the node that
+// holds it.
+func (a *App) waitingAsk(rq *request) error {
+	if err := a.asksAllowed(rq, a.waitingPath); err != nil {
+		return err
+	}
+	rq.w.Header().Set("Cache-Control", "no-store")
+	switch rq.r.Method {
+	case http.MethodGet:
+		nodes := a.Reg.WaitingNow(rq.ctx())
+		for i := range nodes {
+			for j := range nodes[i].Waiting {
+				for k := range nodes[i].Waiting[j].Records {
+					rec := &nodes[i].Waiting[j].Records[k]
+					rec.URL = a.dataRecordURL(rec.Class, rec.ID)
+				}
+			}
+		}
+		return writeJSON(rq, http.StatusOK, map[string]any{"nodes": nodes})
+	case http.MethodPost:
+		f := rq.r.PostFormValue
+		action, name := f("action"), f("listener")
+		pos, _ := strconv.ParseInt(f("position"), 10, 64)
+		if name == "" || (action != runtime.ActDrop && action != runtime.ActRetry && action != runtime.ActReplay && action != runtime.ActForget) {
+			return errStatus(http.StatusBadRequest, "Say what to do (drop, retry, replay or forget) and to which listener's save")
+		}
+		if err := a.Reg.SaveAction(rq.ctx(), f("node"), action, name, f("entry"), pos, rq.p.Name); err != nil {
+			return errStatus(http.StatusUnprocessableEntity, err.Error())
+		}
+		said := map[string]string{runtime.ActDrop: "Dropped: it will not be sent to " + name + ".", runtime.ActRetry: name + " is trying it again now.",
+			runtime.ActReplay: "Replayed: " + name + " took it.", runtime.ActForget: "Dropped: it will not be sent to " + name + "."}[action]
+		return writeJSON(rq, http.StatusOK, map[string]any{"said": said})
+	}
+	return errStatus(http.StatusMethodNotAllowed, "GET or POST")
 }

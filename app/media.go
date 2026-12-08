@@ -62,7 +62,7 @@ type adminFile struct {
 // adminsAt — and the Data Manager; the menu has Services, as Service
 // Configuration, and the Data Manager under Advanced: adminNav). Without the file, the app's pages whose path is under /admin/
 // are its sections, in page order, each with its page's level.
-func loadAdminSections(dir string, pages *ux.Site, adminsAt, signinAt, protectAt, dnsAt, checkoutAt, agentAt, lookAt, dataAt, statsAt, logsAt, googleAt string) ([]ux.Anchor, error) {
+func loadAdminSections(dir string, pages *ux.Site, adminsAt, signinAt, protectAt, dnsAt, checkoutAt, agentAt, lookAt, dataAt, statsAt, waitingAt, logsAt, googleAt string) ([]ux.Anchor, error) {
 	out := []ux.Anchor{{Label: "Services", URL: servicesPath, Level: servicesLevel}}
 	if checkoutAt != "" { // the routing names a payment listener
 		out = append(out, ux.Anchor{Label: "Payment Checkout", URL: checkoutAt, Level: servicesLevel})
@@ -88,6 +88,9 @@ func loadAdminSections(dir string, pages *ux.Site, adminsAt, signinAt, protectAt
 	}
 	if statsAt != "" { // under Stats in the menu (adminNav): every admin's unless admin.yaml says
 		out = append(out, ux.Anchor{Label: "Server", URL: statsAt})
+	}
+	if waitingAt != "" { // under Stats; what is dropped is not sent, and the saves name people's records: the Services level
+		out = append(out, ux.Anchor{Label: "Waiting saves", URL: waitingAt, Level: servicesLevel})
 	}
 	if googleAt != "" { // the routing names a google listener; under Stats. Every admin sees the figures
 		out = append(out, ux.Anchor{Label: "Google", URL: googleAt})
@@ -137,7 +140,7 @@ func loadAdminSections(dir string, pages *ux.Site, adminsAt, signinAt, protectAt
 				if !strings.HasPrefix(p.Path, "/admin/") || strings.Contains(p.Path, "{") || p.Shared {
 					continue
 				}
-				if pth := strings.TrimRight(p.Path, "/"); pth == adminsPath || pth == signinPath || pth == protectPath || pth == dnsPath || pth == checkoutPath || pth == agentPath || pth == lookPath || pth == dataPath || pth == statsServerPath || pth == logsPath || pth == googlePath {
+				if pth := strings.TrimRight(p.Path, "/"); pth == adminsPath || pth == signinPath || pth == protectPath || pth == dnsPath || pth == checkoutPath || pth == agentPath || pth == lookPath || pth == dataPath || pth == statsServerPath || pth == waitingPath || pth == logsPath || pth == googlePath {
 					continue // the app's own page there is reached by its own links
 				}
 				out = append(out, ux.Anchor{Label: p.LabelText(), URL: strings.TrimRight(p.Path, "/"), Level: p.Level})

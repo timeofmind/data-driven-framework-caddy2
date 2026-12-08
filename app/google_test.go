@@ -154,7 +154,7 @@ func TestGooglePage(t *testing.T) {
 	}
 	code, body, _ := owner.get(googlePath)
 	if code != http.StatusOK || !strings.Contains(body, "<h1>Google</h1>") || !strings.Contains(body, `href="/_dd/google/connect"`) || strings.Contains(body, `name="client_secret"`) ||
-		!strings.Contains(body, `<a href="/admin/stats/server">Server</a><a href="/admin/stats/google" class="active">Google</a>`) || strings.Contains(body, "google-figures") {
+		!strings.Contains(body, `<a href="/admin/stats/server">Server</a><a href="/admin/stats/waiting">Waiting saves</a><a href="/admin/stats/google" class="active">Google</a>`) || strings.Contains(body, "google-figures") {
 		t.Fatalf("the Google page: %d\n%s", code, body)
 	}
 	if _, body, _ := owner.get(servicesPath); strings.Contains(body, `id="svc-google"`) {

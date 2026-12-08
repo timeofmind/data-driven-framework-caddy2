@@ -28,7 +28,7 @@ const (
 // Configuration, the Data Manager and Logs — under Advanced, a menu at the
 // end, and the Stats pages (Server, and Google where the app has it) under
 // Stats, before it.
-func adminNav(sections []ux.Anchor, dataAt, statsAt, logsAt, googleAt string) []ux.Anchor {
+func adminNav(sections []ux.Anchor, dataAt, statsAt, waitingAt, logsAt, googleAt string) []ux.Anchor {
 	var nav, advanced, stats []ux.Anchor
 	for _, s := range sections {
 		switch {
@@ -39,7 +39,7 @@ func adminNav(sections []ux.Anchor, dataAt, statsAt, logsAt, googleAt string) []
 			advanced = append([]ux.Anchor{s}, advanced...) // first in the menu
 		case (dataAt != "" && s.URL == dataAt) || (logsAt != "" && s.URL == logsAt):
 			advanced = append(advanced, s)
-		case (statsAt != "" && s.URL == statsAt) || (googleAt != "" && s.URL == googleAt):
+		case (statsAt != "" && s.URL == statsAt) || (waitingAt != "" && s.URL == waitingAt) || (googleAt != "" && s.URL == googleAt):
 			stats = append(stats, s)
 		default:
 			nav = append(nav, s)
