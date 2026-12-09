@@ -12,6 +12,7 @@ import (
 	"github.com/timeofmind/data-driven-framework-go/query"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
 	"github.com/timeofmind/data-driven-framework-go/ux"
+	webux "github.com/timeofmind/data-driven-framework-go/web-ux"
 )
 
 // The page's event stream. GET <page>?_live=1 keeps the connection open
@@ -42,7 +43,13 @@ func (a *App) live(rq *request, path string) error {
 	}
 	q := rq.r.URL.Query()
 	q.Del("_live")
+	// built as the page is served (ServePage): a form that admits guests is offered to a
+	// visitor (the guest maker; nothing here submits, so none is made), and the page's
+	// expressions read the viewer's clock — else the build refuses what the page shows
+	// and the stream is sent to sign in
 	ur := &ux.Request{Ctx: rq.ctx(), Viewer: rq.p, Path: params, Query: q, Base: a.cfg.BasePath, Session: rq.session}
+	ur.Guest = a.webRequest(rq).Guest
+	ur.NowMs, ur.Zone = webux.ViewerClock(rq.r)
 	pd, err := a.engine.Build(ur, p)
 	if err != nil {
 		return err

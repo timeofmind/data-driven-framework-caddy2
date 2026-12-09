@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"net/http"
 	"net/url"
 	"strings"
 	"testing"
@@ -101,5 +102,26 @@ func TestGuests(t *testing.T) {
 	// Where guests are not admitted nothing changes: a visitor is sent to sign in.
 	if code, _, h := newBrowser(t, srv).get("/c/walks/new"); code != 303 || !strings.HasPrefix(h.Get("Location"), "/login") {
 		t.Errorf("a visitor creating where guests may not: %d %s", code, h.Get("Location"))
+	}
+}
+
+// A visitor's event stream for a page with a form that admits guests is built as
+// the page is served: the form is offered to them, so the stream is not sent to
+// sign in (it was: the stream's build had no guest maker, and the form refused).
+func TestLiveStreamOfAGuestForm(t *testing.T) {
+	a, srv := newTestApp(t)
+	if !a.guestsOffered() {
+		t.Fatal("the fixture's Member names a guest slot")
+	}
+	vis := newBrowser(t, srv)
+	if code, _, _ := vis.get("/c/routes/guest"); code != 200 {
+		t.Fatalf("the guest form's page: %d", code)
+	}
+	code, _, h := vis.get("/c/routes/guest?_live=1")
+	if code != http.StatusOK && code != http.StatusNoContent {
+		t.Errorf("a visitor's stream of the guest form's page: %d %s", code, h.Get("Location"))
+	}
+	if strings.Contains(h.Get("Location"), "login") {
+		t.Errorf("a visitor's stream is sent to sign in: %s", h.Get("Location"))
 	}
 }
