@@ -6,8 +6,8 @@ require (
 	github.com/caddyserver/caddy/v2 v2.11.7
 	github.com/muktihari/fit v0.28.5
 	github.com/spf13/cobra v1.10.2
-	github.com/timeofmind/data-driven-framework-go v0.80.1-0.20261209173315-2ac272c2197d
-	github.com/timeofmind/data-driven-framework-listeners v0.6.7-0.20261208193256-474d71e7b2a9
+	github.com/timeofmind/data-driven-framework-go v0.80.1-0.20261209181339-f5c922e879a6
+	github.com/timeofmind/data-driven-framework-listeners v0.6.7-0.20261209175148-1781fe637c6e
 	gopkg.in/yaml.v3 v3.0.1
 )
 
@@ -51,8 +51,10 @@ require (
 	github.com/dunglas/go-urlpattern v1.0.0 // indirect
 	github.com/dunglas/httpsfv v1.1.1 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
+	github.com/ebitengine/purego v0.10.1 // indirect
 	github.com/felixge/httpsnoop v1.1.0 // indirect
 	github.com/fxamacker/cbor/v2 v2.9.4 // indirect
+	github.com/gen2brain/webp v0.6.4 // indirect
 	github.com/go-chi/chi/v5 v5.3.2 // indirect
 	github.com/go-jose/go-jose/v3 v3.0.5 // indirect
 	github.com/go-jose/go-jose/v4 v4.1.5 // indirect
