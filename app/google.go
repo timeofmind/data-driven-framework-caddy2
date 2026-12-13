@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
@@ -369,6 +370,51 @@ func (a *App) googleManage(rq *request) bool {
 
 func (a *App) googleCallback(rq *request) string { return a.publicBase(rq) + googleCallbackPath }
 
+// googleRelayed is whether Google sends the owner back through the hosting's
+// relay: only with the hosting's client, and only when the node is given both
+// the relay's address and its key.
+func (a *App) googleRelayed() bool {
+	_, _, hosted := a.googleClient(a.googleSettings())
+	return hosted && a.cfg.GoogleRedirect != "" && a.cfg.GoogleRelayKey != ""
+}
+
+// googleRedirect is the redirect_uri Google is given, at the consent and at
+// the code's exchange alike: the relay's, else the app's own callback.
+func (a *App) googleRedirect(rq *request) string {
+	if a.googleRelayed() {
+		return a.cfg.GoogleRedirect
+	}
+	return a.googleCallback(rq)
+}
+
+// RelayState is the state a relay can send a browser on with: a random part,
+// where to send it (base64url, unpadded) and an HMAC-SHA256 of the two with
+// the relay's key (base64url, unpadded), joined by dots. The relay checks the
+// HMAC, and sends the browser to the address with Google's query as it came.
+func RelayState(key, random, target string) string {
+	t := base64.RawURLEncoding.EncodeToString([]byte(target))
+	m := hmac.New(sha256.New, []byte(key))
+	m.Write([]byte(random + "." + t))
+	return random + "." + t + "." + base64.RawURLEncoding.EncodeToString(m.Sum(nil))
+}
+
+// RelayTarget is where a relay's state says to send the browser, if its HMAC
+// is the key's.
+func RelayTarget(key, state string) (string, bool) {
+	parts := strings.Split(state, ".")
+	if len(parts) != 3 || key == "" {
+		return "", false
+	}
+	m := hmac.New(sha256.New, []byte(key))
+	m.Write([]byte(parts[0] + "." + parts[1]))
+	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil || !hmac.Equal(sig, m.Sum(nil)) {
+		return "", false
+	}
+	t, err := base64.RawURLEncoding.DecodeString(parts[1])
+	return string(t), err == nil
+}
+
 func (a *App) googleAdmin(rq *request) error {
 	if ok, err := a.adminSection(rq, a.googlePath); !ok {
 		return err
@@ -612,6 +658,9 @@ func (a *App) googleConnect(rq *request) error {
 		return errStatus(http.StatusConflict, "No Google OAuth client is set")
 	}
 	pend := googlePending{State: randomToken(), Verifier: randomToken(), Exp: time.Now().Add(googleTTL).Unix()}
+	if a.googleRelayed() {
+		pend.State = RelayState(a.cfg.GoogleRelayKey, pend.State, a.googleCallback(rq))
+	}
 	b, _ := json.Marshal(pend)
 	sealed, err := seal(a.cfg.TokenKey, string(b))
 	if err != nil {
@@ -619,7 +668,7 @@ func (a *App) googleConnect(rq *request) error {
 	}
 	a.setGoogleCookie(rq, sealed, int(googleTTL.Seconds()))
 	challenge := sha256.Sum256([]byte(pend.Verifier))
-	q := url.Values{"response_type": {"code"}, "client_id": {id}, "redirect_uri": {a.googleCallback(rq)},
+	q := url.Values{"response_type": {"code"}, "client_id": {id}, "redirect_uri": {a.googleRedirect(rq)},
 		"scope": {strings.Join(google.Scopes, " ")}, "state": {pend.State}, "access_type": {"offline"}, "prompt": {"consent"},
 		"code_challenge": {base64.RawURLEncoding.EncodeToString(challenge[:])}, "code_challenge_method": {"S256"}}
 	http.Redirect(rq.w, rq.r, google.AuthURL+"?"+q.Encode(), http.StatusSeeOther)
@@ -660,7 +709,7 @@ func (a *App) googleReturn(rq *request) error {
 		return back("Connecting Google was cancelled or refused. Nothing was changed.")
 	}
 	ctx := rq.ctx()
-	reply, err := a.askGoogle(ctx, map[string]any{"action": "exchange", "code": q.Get("code"), "code_verifier": pend.Verifier, "redirect_uri": a.googleCallback(rq)})
+	reply, err := a.askGoogle(ctx, map[string]any{"action": "exchange", "code": q.Get("code"), "code_verifier": pend.Verifier, "redirect_uri": a.googleRedirect(rq)})
 	if err != nil {
 		a.log.Error("connecting Google failed", "error", a.googleWhy(err))
 		return back("Connecting Google did not work: " + a.googleWhy(err))

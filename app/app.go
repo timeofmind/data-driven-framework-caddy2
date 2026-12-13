@@ -136,6 +136,12 @@ type Config struct {
 	// what an owner connects their Google account with on Stats → Google.
 	// Without them the page asks the owner for a client of their own.
 	GoogleClientID, GoogleClientSecret string
+	// GoogleRedirect and GoogleRelayKey, when both are set, are a relay for the
+	// hosting's client (the node's DD_GOOGLE_REDIRECT and DD_GOOGLE_RELAY_KEY):
+	// Google sends every app's owner back to the one address registered on the
+	// client, which reads the app's own callback from the state, checks it was
+	// signed with the key, and sends the browser on (docs/google-site-services.md).
+	GoogleRedirect, GoogleRelayKey string
 
 	// ClientIP returns the client address for rate limiting; defaults to RemoteAddr.
 	ClientIP func(*http.Request) string

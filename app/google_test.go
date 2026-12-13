@@ -26,6 +26,7 @@ type googleFake struct {
 	calls    map[string]int
 	revoked  bool
 	unproven bool
+	redirect string // the redirect_uri an exchange must name, when not the app's own callback
 }
 
 func (f *googleFake) count(path string) int {
@@ -59,7 +60,8 @@ func (f *googleFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if form.Get("grant_type") == "authorization_code" {
-			if form.Get("code") != "the-code" || form.Get("code_verifier") == "" || !strings.HasSuffix(form.Get("redirect_uri"), googleCallbackPath) {
+			if form.Get("code") != "the-code" || form.Get("code_verifier") == "" || (f.redirect == "" && !strings.HasSuffix(form.Get("redirect_uri"), googleCallbackPath)) ||
+				(f.redirect != "" && form.Get("redirect_uri") != f.redirect) {
 				say(400, map[string]string{"error": "invalid_grant"})
 				return
 			}
@@ -476,5 +478,60 @@ func TestGoogleVerifiesByDNS(t *testing.T) {
 	}
 	if s := a.googleSettings(); s["search_property"] != "sc-domain:example.com" || s["site_verification"] != "" || fake.count("/api/webmasters/v3/sites/sc-domain:example.com") != 1 {
 		t.Errorf("verified: %v", s)
+	}
+}
+
+// With a relay, Google is given the relay's address, and the state says the
+// app's own callback, signed with the relay's key; the code is exchanged
+// naming the relay's address too.
+func TestGoogleRelay(t *testing.T) {
+	if os.Getenv("DDF_TEST_MYSQL_DSN") != "" {
+		t.Skip("the routed fixture is SQLite")
+	}
+	const relay = "https://relay.example/google/callback"
+	fake := &googleFake{calls: map[string]int{}, redirect: relay}
+	gs := httptest.NewServer(fake)
+	defer gs.Close()
+	was, wasClient := google.Service, google.Client
+	google.Service = google.Addresses{Token: gs.URL + "/token", Revoke: gs.URL + "/revoke", Admin: gs.URL + "/admin", Data: gs.URL + "/data", API: gs.URL + "/api"}
+	google.Client = gs.Client()
+	defer func() { google.Service, google.Client = was, wasClient }()
+
+	dir := servicesFixture(t, true)
+	os.RemoveAll(filepath.Join(dir, "theme"))
+	os.WriteFile(filepath.Join(dir, "routing", "google.yaml"), []byte("listeners:\n  google: {type: google, site: \"https://club.org/\"}\n"), 0o644)
+	cfg := Config{AppDir: dir, Driver: "sqlite", DSN: filepath.Join(dir, "club.db"), Admins: []string{"admin@example.com"},
+		TokenKey: []byte("0123456789abcdef0123456789abcdef"), Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		GoogleClientID: "hosting-client", GoogleClientSecret: "hosting-secret", GoogleRedirect: relay, GoogleRelayKey: "relay-key"}
+	a, err := New(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(a)
+	t.Cleanup(func() { srv.Close(); a.Close() })
+	owner := newBrowser(t, srv)
+	owner.signup("admin@example.com", "Owner")
+
+	_, _, hd := owner.get(googleConnectPath)
+	to, _ := url.Parse(hd.Get("Location"))
+	q := to.Query()
+	if q.Get("redirect_uri") != relay {
+		t.Fatalf("Google was given %q, not the relay", q.Get("redirect_uri"))
+	}
+	if target, ok := RelayTarget("relay-key", q.Get("state")); !ok || target != srv.URL+googleCallbackPath {
+		t.Fatalf("the state's address: %q %v", target, ok)
+	}
+	if _, ok := RelayTarget("another-key", q.Get("state")); ok {
+		t.Fatal("a state checked with another key")
+	}
+	parts := strings.Split(q.Get("state"), ".")
+	forged := parts[0] + "." + base64.RawURLEncoding.EncodeToString([]byte("https://evil.example/")) + "." + parts[2]
+	if _, ok := RelayTarget("relay-key", forged); ok {
+		t.Fatal("a state with another address passed")
+	}
+	// the relay sends the browser on with Google's query as it came
+	code, _, hd := owner.get(googleCallbackPath + "?code=the-code&state=" + url.QueryEscape(q.Get("state")))
+	if code != http.StatusSeeOther || !strings.Contains(hd.Get("Location"), "done=Connected+as+owner%40example.com") {
+		t.Fatalf("back from Google through the relay: %d %s", code, hd.Get("Location"))
 	}
 }
