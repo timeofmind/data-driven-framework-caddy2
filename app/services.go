@@ -103,7 +103,10 @@ type servicesPage struct {
 	UnusedOpen       bool         // the list is shown open (a form in it was refused)
 }
 
-func (a *App) settingsClass() *runtime.Handle { return a.Reg.MustClass("FrameworkServiceSetting") }
+func (a *App) settingsClass() *runtime.Handle { return a.Reg.MustClass(settingsClassName) }
+
+// settingsClassName is the framework's class of stored service settings.
+const settingsClassName = "FrameworkServiceSetting"
 
 // configurable names the services the page holds, sorted: the routing's
 // destinations (not a source — a source's settings are the routing file's)
@@ -218,14 +221,25 @@ func infosByType() map[string]listener.Info {
 // which of them are secrets. A table not there yet (a database before its
 // first Prepare) reads as nothing stored.
 func storedSettings(ctx context.Context, reg *runtime.Registry, tokenKey []byte, log *slog.Logger) (map[string]map[string]string, map[string]map[string]bool) {
+	return storedSettingsFrom(ctx, reg, tokenKey, log, false)
+}
+
+// storedSettingsFrom reads the stored settings from the database as it is
+// now (another process sharing it may have saved them), or, with memory,
+// from the data view: where a setting saved on another node of the cluster
+// is as soon as it reaches this one, before the database has it.
+func storedSettingsFrom(ctx context.Context, reg *runtime.Registry, tokenKey []byte, log *slog.Logger, memory bool) (map[string]map[string]string, map[string]map[string]bool) {
 	values := map[string]map[string]string{}
 	secrets := map[string]map[string]bool{}
-	h, err := reg.Class("FrameworkServiceSetting")
+	h, err := reg.Class(settingsClassName)
 	if err != nil {
 		return values, secrets
 	}
-	// From the database as it is now: another node may have saved them.
-	recs, err := h.ListSource(ctx, runtime.Query{Limit: 10000})
+	list := h.ListSource
+	if memory && reg.View != nil {
+		list = h.List
+	}
+	recs, err := list(ctx, runtime.Query{Limit: 10000})
 	if err != nil {
 		return values, secrets
 	}
@@ -263,23 +277,35 @@ func reopenStored(ctx context.Context, reg *runtime.Registry, tokenKey []byte, l
 	}
 }
 
-// settingsEvery is how often a node reads the stored settings again, for
-// those an admin saved on another node of the app.
+// settingsEvery is how often a node reads the stored settings again by
+// itself: for a preview sharing the app's database, which is no node of its
+// cluster and is told of no change.
 var settingsEvery = 30 * time.Second
 
 // watchSettings keeps the node's destinations opened with the settings
 // stored: a save on the Service Configuration page reopens a destination on
-// the node that served it, and the app's other nodes (and a preview sharing
-// its database) learn of it here.
+// the node that served it, and the app's other nodes reopen it as the saved
+// setting reaches them (the data view's notice of it, its own or a peer's).
+// A preview sharing the database learns of it on the timer.
 func (a *App) watchSettings() {
 	t := time.NewTicker(settingsEvery)
 	defer t.Stop()
+	var notices <-chan runtime.Notice
+	if a.Reg.View != nil {
+		ch, stop := a.Reg.View.Watch(64)
+		defer stop()
+		notices = ch
+	}
 	for {
 		select {
 		case <-a.bg.Done():
 			return
 		case <-t.C:
 			a.syncSettings(a.bg)
+		case n := <-notices:
+			if n.Lost || n.Class == settingsClassName {
+				a.syncSettingsFrom(a.bg, true)
+			}
 		}
 	}
 }
@@ -287,14 +313,20 @@ func (a *App) watchSettings() {
 // syncSettings opens again every destination whose stored settings differ
 // from those it was last opened with. A setting that cannot be read was
 // logged at the start, and is not logged again on every pass.
-func (a *App) syncSettings(ctx context.Context) {
+func (a *App) syncSettings(ctx context.Context) { a.syncSettingsFrom(ctx, false) }
+
+// syncSettingsFrom is syncSettings with the settings read from memory: for
+// a saved setting that has just reached this node, which the database may
+// not have yet.
+func (a *App) syncSettingsFrom(ctx context.Context, memory bool) {
 	a.settingsMu.Lock()
 	defer a.settingsMu.Unlock()
-	values, _ := storedSettings(ctx, a.Reg, a.cfg.TokenKey, slog.New(slog.DiscardHandler))
+	values, _ := storedSettingsFrom(ctx, a.Reg, a.cfg.TokenKey, slog.New(slog.DiscardHandler), memory)
 	a.setCheckoutValues(values[checkoutSettings])
 	a.setAgentValues(values[agentSettings])
 	a.setLookValues(values[lookSettings])
 	a.setActivated(values[activatedSettings])
+	a.setGoogleSearchValues(values[googleSearchSettings])
 	for name, cfg := range a.Reg.Routing.Listeners {
 		if _, ok := a.Reg.Listeners[name].(*listener.Switch); !ok {
 			continue

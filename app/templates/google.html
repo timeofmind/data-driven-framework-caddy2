@@ -11,8 +11,8 @@
 <div class="card">
   <h1>Google</h1>
   <p class="muted">Visitors and page views, counted by Google Analytics, and how the site is found in Google Search. The app counts none of this itself: the figures are Google's, read each time for the account connected here.</p>
-  {{if $d.Message}}<p class="notice">{{$d.Message}}</p>{{end}}
-  {{if $d.Error}}<p class="alert">{{$d.Error}}</p>{{end}}
+  {{if not $d.At}}{{if $d.Message}}<p class="notice">{{$d.Message}}</p>{{end}}
+  {{if $d.Error}}<p class="alert">{{$d.Error}}</p>{{end}}{{end}}
   {{if $d.Staging}}<p class="notice">This is a staging copy: it has no tag on its pages and asks Google nothing.</p>{{end}}
 </div>
 
@@ -43,8 +43,9 @@
   </div>
   <p class="help">Disconnecting ends the app's access at Google and forgets it here. The tag stays on the pages and keeps counting. Another owner can connect their own account at any time, which takes this one's place.</p>
   <ul class="dd-google-steps">
-    <li><strong>Analytics</strong>
+    <li id="google-analytics"><strong>Analytics</strong>
       <div>
+        {{if eq $d.At "analytics"}}{{if $d.Message}}<p class="notice">{{$d.Message}}</p>{{end}}{{if $d.Error}}<p class="alert">{{$d.Error}}</p>{{end}}{{end}}
         {{if $d.Property}}<p>The figures are read from <code>{{$d.Property}}</code>{{if $d.MeasurementID}}, whose stream is <code>{{$d.MeasurementID}}</code>{{end}}. {{if not $d.Choosing}}<a href="{{$d.Action}}?choose=1">Change</a>{{end}}</p>
         {{else}}<p>No property is chosen yet.</p>{{end}}
         {{if $d.Choosing}}
@@ -70,8 +71,9 @@
         {{end}}
       </div>
     </li>
-    <li><strong>Search Console</strong>
+    <li id="google-search"><strong>Search Console</strong>
       <div>
+        {{if eq $d.At "search"}}{{if $d.Message}}<p class="notice">{{$d.Message}}</p>{{end}}{{if $d.Error}}<p class="alert">{{$d.Error}}</p>{{end}}{{end}}
         {{if and $d.SearchProperty (eq $d.SearchProperty $d.SearchWant)}}
         <p><span class="tag tag-info">Verified</span> <code>{{$d.SearchProperty}}</code> is in the account's Search Console.</p>
         {{else}}

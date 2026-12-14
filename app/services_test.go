@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/timeofmind/data-driven-framework-go/runtime"
 )
@@ -742,5 +743,57 @@ func TestFramedBy(t *testing.T) {
 		if !strings.Contains(csrf, want) {
 			t.Errorf("the CSRF cookie lacks %s: %s", want, csrf)
 		}
+	}
+}
+
+// A setting saved without the page reopening its destination — as one saved
+// on another node reaches this one — opens it as soon as the saved record is
+// applied here (the data view's notice), read from memory: not on the next
+// pass of the timer, and not only once the change log has reached the
+// database. And how Search Console went is kept with the settings, for every
+// node to say the same.
+func TestSettingsOpenAsTheyArrive(t *testing.T) {
+	if os.Getenv("DDF_TEST_MYSQL_DSN") != "" {
+		t.Skip("the routed fixture is SQLite")
+	}
+	was := settingsEvery
+	settingsEvery = time.Hour // only the notice can do it
+	defer func() { settingsEvery = was }()
+	dir := servicesFixture(t, true)
+	cfg := Config{AppDir: dir, Driver: "sqlite", DSN: filepath.Join(dir, "club.db"), Admins: []string{"admin@example.com"},
+		TokenKey: []byte("a-token-key-shared-by-the-nodes"), LogDir: filepath.Join(dir, "log"),
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	a, err := New(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { a.Close() })
+	ctx := context.Background()
+	if err := a.storeSetting(ctx, 0, "coach", "claude_api_key", "sk-arrived", true); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for a.Reg.Settings("coach")["claude_api_key"] != "sk-arrived" {
+		if time.Now().After(deadline) {
+			t.Fatalf("the destination did not open with the setting as it arrived: %v", a.Reg.Unconfigured("coach"))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	a.googleSearchSet(ctx, 0, googleSearch{State: "waiting", Detail: "not seen yet", Method: "DNS_TXT", Proof: "google-site-verification=x"})
+	stored, _ := storedSettingsFrom(ctx, a.Reg, cfg.TokenKey, a.log, true)
+	if g := stored[googleSearchSettings]; g["state"] != "waiting" || g["detail"] != "not seen yet" || g["method"] != "DNS_TXT" {
+		t.Fatalf("how Search Console went, as stored: %v", g)
+	}
+	a.google.mu.Lock()
+	a.google.search = googleSearch{}
+	a.google.mu.Unlock()
+	a.syncSettingsFrom(ctx, true)
+	if a.google.search.State != "waiting" {
+		t.Fatalf("a node reading the settings: %+v", a.google.search)
+	}
+	a.googleSearchSet(ctx, 0, googleSearch{})
+	if stored, _ := storedSettingsFrom(ctx, a.Reg, cfg.TokenKey, a.log, true); len(stored[googleSearchSettings]) != 0 {
+		t.Fatalf("a verified site keeps no state: %v", stored[googleSearchSettings])
 	}
 }

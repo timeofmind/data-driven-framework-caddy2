@@ -112,7 +112,8 @@ func googleListenerIn(rt *routing.Routing) string {
 }
 
 // googleState is what this node holds of Google: the answers it keeps for an
-// hour, and how its last try at Search Console went.
+// hour, and how the last try at Search Console went (kept stored, as
+// googleSearchSettings, so that every node says the same).
 type googleState struct {
 	mu      sync.Mutex
 	figures map[string]googleKept
@@ -175,19 +176,26 @@ func googleSecret(setting string) bool {
 func (a *App) setGoogle(ctx context.Context, by int64, set map[string]string) error {
 	a.settingsMu.Lock()
 	defer a.settingsMu.Unlock()
+	// a stored write reaches the database through the change log, so a read
+	// of it straight after may not see it yet: the reopen takes this save's
+	// own changes over what it reads (as the Service Configuration page does)
+	changed := map[string]*string{}
 	for k, v := range set {
 		var err error
 		if v == "" {
 			err = a.forgetSetting(ctx, a.googleName, k)
+			changed[k] = nil
 		} else {
 			err = a.storeSetting(ctx, by, a.googleName, k, v, googleSecret(k))
+			v := v
+			changed[k] = &v
 		}
 		if err != nil {
 			return err
 		}
 	}
-	values, _ := storedSettings(ctx, a.Reg, a.cfg.TokenKey, a.log)
-	if err := a.reopen(ctx, a.googleName, values[a.googleName]); err != nil {
+	values, _ := storedSettingsFrom(ctx, a.Reg, a.cfg.TokenKey, a.log, true)
+	if err := a.reopen(ctx, a.googleName, withChanges(values[a.googleName], changed)); err != nil {
 		return fmt.Errorf("Google's settings were kept, but do not open: %w", err)
 	}
 	a.google.mu.Lock()
@@ -332,9 +340,12 @@ type googleProp struct {
 
 type googlePage struct {
 	Action, Message, Error string
-	Manage                 bool // may connect, change the settings, disconnect
-	Staging                bool
-	Site                   string
+	// At is the part of the page the message or error is about (the op that
+	// made it: property, create, search), shown there instead of at the top.
+	At      string
+	Manage  bool // may connect, change the settings, disconnect
+	Staging bool
+	Site    string
 
 	MeasurementID      string
 	TagOff             bool
@@ -362,6 +373,18 @@ type googlePage struct {
 	// address, where with the zone it would have the whole domain.
 	DNSSetup, Domain string
 	Figures          map[string]any // the google-figures component's data; nil: nothing to draw yet
+}
+
+// googleAt is the part of the page an op's answer is shown in: its own
+// section for choosing a property and for Search Console, else the top.
+func googleAt(op string) string {
+	switch op {
+	case "property", "create":
+		return "analytics"
+	case "search":
+		return "search"
+	}
+	return ""
 }
 
 func (a *App) googleManage(rq *request) bool {
@@ -427,18 +450,23 @@ func (a *App) googleAdmin(rq *request) error {
 			return errForbidden
 		}
 		msg, err := a.saveGoogle(rq)
+		op := googleAt(rq.r.PostFormValue("op"))
 		var he *httpError
 		switch {
 		case errors.As(err, &he):
 			return err
 		case err != nil:
-			pg.Error = err.Error()
+			pg.Error, pg.At = err.Error(), op
 		default:
-			http.Redirect(rq.w, rq.r, a.url(a.googlePath)+"?done="+url.QueryEscape(msg), http.StatusSeeOther)
+			at := ""
+			if op != "" {
+				at = "&at=" + op + "#google-" + op
+			}
+			http.Redirect(rq.w, rq.r, a.url(a.googlePath)+"?done="+url.QueryEscape(msg)+at, http.StatusSeeOther)
 			return nil
 		}
 	} else if done := q.Get("done"); done != "" {
-		pg.Message = done
+		pg.Message, pg.At = done, googleAt(q.Get("at"))
 	} else if failed := q.Get("failed"); failed != "" {
 		pg.Error = failed
 	}
@@ -600,7 +628,7 @@ func (a *App) saveGoogle(rq *request) (string, error) {
 		if s["refresh_token"] == "" {
 			return "", errors.New("Connect Google first.")
 		}
-		st := a.googleVerify(ctx, by)
+		st := a.googleVerifySoon(ctx, by)
 		switch st.State {
 		case "failed":
 			return "", errors.New(st.Detail)
@@ -619,9 +647,7 @@ func (a *App) saveGoogle(rq *request) (string, error) {
 		if err := a.setGoogle(ctx, by, map[string]string{"refresh_token": "", "account_email": "", "search_property": "", "property": ""}); err != nil {
 			return "", err
 		}
-		a.google.mu.Lock()
-		a.google.search = googleSearch{}
-		a.google.mu.Unlock()
+		a.googleSearchSet(ctx, by, googleSearch{})
 		a.log.Info("the Google account was disconnected", "by", by)
 		return "Disconnected. The tag keeps counting; the figures are no longer shown here.", nil
 	}
@@ -766,7 +792,7 @@ func (a *App) googleSetUp(by int64) {
 			}
 		}
 	}
-	if st := a.googleVerify(ctx, by); st.State == "waiting" {
+	if st := a.googleVerifySoon(ctx, by); st.State == "waiting" {
 		a.googleKeepVerifying(by)
 	}
 }
@@ -812,10 +838,60 @@ func (a *App) googleSearchWant(s map[string]string) (method, identifier, propert
 	return "META", site, site
 }
 
-func (a *App) googleSearchSet(st googleSearch) googleSearch {
+// googleSearchSettings keeps how the last try at Search Console went, among
+// the stored settings: every node of the app says the same, whichever tried.
+const googleSearchSettings = "_google_search"
+
+// googleSearchSet keeps how a try at Search Console went: on this node now,
+// and stored, for the app's other nodes as the setting reaches them.
+func (a *App) googleSearchSet(ctx context.Context, by int64, st googleSearch) googleSearch {
 	a.google.mu.Lock()
 	a.google.search = st
 	a.google.mu.Unlock()
+	a.settingsMu.Lock()
+	defer a.settingsMu.Unlock()
+	for k, v := range map[string]string{"state": st.State, "detail": st.Detail, "method": st.Method, "proof": st.Proof} {
+		var err error
+		if v == "" {
+			err = a.forgetSetting(ctx, googleSearchSettings, k)
+		} else {
+			err = a.storeSetting(ctx, by, googleSearchSettings, k, v, false)
+		}
+		if err != nil {
+			a.log.Warn("Google: how Search Console went could not be kept for the other nodes", "error", err)
+			break
+		}
+	}
+	return st
+}
+
+// setGoogleSearchValues is how Search Console went, as stored.
+func (a *App) setGoogleSearchValues(v map[string]string) {
+	a.google.mu.Lock()
+	a.google.search = googleSearch{State: v["state"], Detail: v["detail"], Method: v["method"], Proof: v["proof"]}
+	a.google.mu.Unlock()
+}
+
+// googleVerifyQuick and googleVerifyAgain: a proof just placed is asked about
+// again a few times, a few seconds apart, before the answer is "waiting" (a
+// zone's own servers have the record in seconds).
+var (
+	googleVerifyQuick = 2
+	googleVerifyAgain = 5 * time.Second
+)
+
+// googleVerifySoon verifies, and asks again shortly while Google does not
+// see the proof yet.
+func (a *App) googleVerifySoon(ctx context.Context, by int64) googleSearch {
+	st := a.googleVerify(ctx, by)
+	for i := 0; i < googleVerifyQuick && st.State == "waiting"; i++ {
+		select {
+		case <-ctx.Done():
+			return st
+		case <-time.After(googleVerifyAgain):
+		}
+		st = a.googleVerify(ctx, by)
+	}
 	return st
 }
 
@@ -827,13 +903,13 @@ func (a *App) googleVerify(ctx context.Context, by int64) googleSearch {
 	s := a.googleSettings()
 	method, identifier, property := a.googleSearchWant(s)
 	if method == "" {
-		return a.googleSearchSet(googleSearch{State: "failed", Detail: "The routing gives the site no address (the google listener's site), so there is nothing to verify yet."})
+		return a.googleSearchSet(ctx, by, googleSearch{State: "failed", Detail: "The routing gives the site no address (the google listener's site), so there is nothing to verify yet."})
 	}
 	st := googleSearch{Method: method}
 	fail := func(what string, err error) googleSearch {
 		st.State, st.Detail = "failed", what+": "+a.googleWhy(err)
 		a.log.Warn("Google: Search Console is not set up", "method", method, "error", st.Detail)
-		return a.googleSearchSet(st)
+		return a.googleSearchSet(ctx, by, st)
 	}
 	reply, err := a.askGoogle(ctx, map[string]any{"action": "verify_token", "method": method, "identifier": identifier})
 	if err != nil {
@@ -869,7 +945,7 @@ func (a *App) googleVerify(ctx context.Context, by int64) googleSearch {
 	}
 	if reason, declined := endpoint.IsDeclined(reply); declined {
 		st.State, st.Detail = "waiting", reason
-		return a.googleSearchSet(st)
+		return a.googleSearchSet(ctx, by, st)
 	}
 	if _, err := a.askGoogle(ctx, map[string]any{"action": "add_site", "search_property": property}); err != nil {
 		return fail("The site is verified, but could not be added to Search Console", err)
@@ -880,7 +956,7 @@ func (a *App) googleVerify(ctx context.Context, by int64) googleSearch {
 		}
 	}
 	a.log.Info("Google: the site is verified and in Search Console", "property", property, "method", method)
-	return a.googleSearchSet(googleSearch{})
+	return a.googleSearchSet(ctx, by, googleSearch{})
 }
 
 // googleKeepVerifying asks Google again while the proof spreads: every ten
@@ -915,10 +991,14 @@ func (a *App) googleKeepVerifying(by int64) {
 		}
 	}
 	a.google.mu.Lock()
-	if a.google.search.State == "waiting" {
-		a.google.search.Detail = "Google still does not see the proof after an hour. Check again from this page once DNS has spread. (" + a.google.search.Detail + ")"
-	}
+	st := a.google.search
 	a.google.mu.Unlock()
+	if st.State == "waiting" {
+		st.Detail = "Google still does not see the proof after an hour. Check again from this page once DNS has spread. (" + st.Detail + ")"
+		ctx, cancel := context.WithTimeout(a.bg, time.Minute)
+		a.googleSearchSet(ctx, by, st)
+		cancel()
+	}
 }
 
 // startGoogle verifies the site again by itself when its address is no

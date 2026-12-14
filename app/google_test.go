@@ -298,6 +298,18 @@ func TestGooglePage(t *testing.T) {
 		t.Errorf("the figures: %s", body)
 	}
 	owner.get(googleFiguresPath + "?days=7")
+	// an answer is shown in the part of the page it is about
+	if code, _, loc := owner.post(googlePath, url.Values{"op": {"search"}}); code != http.StatusSeeOther || !strings.HasSuffix(loc, "&at=search#google-search") {
+		t.Fatalf("Search Console's answer goes to its section: %d %s", code, loc)
+	} else {
+		u, _ := url.Parse(loc)
+		_, body, _ := owner.get(googlePath + "?" + u.RawQuery)
+		sc := body[strings.Index(body, `id="google-search"`):]
+		top := body[:strings.Index(body, `id="google-analytics"`)]
+		if !strings.Contains(sc[:600], `class="notice"`) || strings.Contains(top, `<p class="notice">`) {
+			t.Errorf("the answer is beside Search Console, not at the top:\n%s", body)
+		}
+	}
 	if n := fake.count("/data/properties/1:batchRunReports"); n != 1 {
 		t.Errorf("Google was asked %d times for an answer kept an hour", n)
 	}
@@ -533,5 +545,13 @@ func TestGoogleRelay(t *testing.T) {
 	code, _, hd := owner.get(googleCallbackPath + "?code=the-code&state=" + url.QueryEscape(q.Get("state")))
 	if code != http.StatusSeeOther || !strings.Contains(hd.Get("Location"), "done=Connected+as+owner%40example.com") {
 		t.Fatalf("back from Google through the relay: %d %s", code, hd.Get("Location"))
+	}
+}
+
+func TestGoogleAt(t *testing.T) {
+	for op, want := range map[string]string{"property": "analytics", "create": "analytics", "search": "search", "tag": "", "disconnect": ""} {
+		if got := googleAt(op); got != want {
+			t.Errorf("%s: %q", op, got)
+		}
 	}
 }
