@@ -59,10 +59,10 @@ type adminFile struct {
 
 // loadAdminSections reads <dir>/admin.yaml: the app's own sections, in
 // order, after the server's (Services, Media, Admins — the Admins page at
-// adminsAt — and the Data Manager; the menu has Services, as Service
+// adminsAt —, Specification at specAt, and the Data Manager; the menu has Services, as Service
 // Configuration, and the Data Manager under Advanced: adminNav). Without the file, the app's pages whose path is under /admin/
 // are its sections, in page order, each with its page's level.
-func loadAdminSections(dir string, pages *ux.Site, adminsAt, signinAt, protectAt, dnsAt, checkoutAt, agentAt, lookAt, dataAt, statsAt, waitingAt, logsAt, googleAt string) ([]ux.Anchor, error) {
+func loadAdminSections(dir string, pages *ux.Site, adminsAt, specAt, signinAt, protectAt, dnsAt, checkoutAt, agentAt, lookAt, dataAt, statsAt, waitingAt, logsAt, googleAt string) ([]ux.Anchor, error) {
 	out := []ux.Anchor{{Label: "Services", URL: servicesPath, Level: servicesLevel}}
 	if checkoutAt != "" { // the routing names a payment listener
 		out = append(out, ux.Anchor{Label: "Payment Checkout", URL: checkoutAt, Level: servicesLevel})
@@ -73,7 +73,8 @@ func loadAdminSections(dir string, pages *ux.Site, adminsAt, signinAt, protectAt
 	if lookAt != "" { // the frame is the framework's: its look is the owner's to turn
 		out = append(out, ux.Anchor{Label: "Look & Feel", URL: lookAt, Level: servicesLevel})
 	}
-	out = append(out, ux.Anchor{Label: "Media", URL: mediaPath}, ux.Anchor{Label: "Admins", URL: adminsAt, Level: adminsLevel})
+	out = append(out, ux.Anchor{Label: "Media", URL: mediaPath}, ux.Anchor{Label: "Admins", URL: adminsAt, Level: adminsLevel},
+		ux.Anchor{Label: "Specification", URL: specAt, Level: servicesLevel}) // what the app is to do: the owners' and level 1's, as its keys are
 	if signinAt != "" { // the routing names a signin listener
 		out = append(out, ux.Anchor{Label: "Sign-in", URL: signinAt, Level: servicesLevel}) // keys, like Services
 	}
@@ -140,7 +141,7 @@ func loadAdminSections(dir string, pages *ux.Site, adminsAt, signinAt, protectAt
 				if !strings.HasPrefix(p.Path, "/admin/") || strings.Contains(p.Path, "{") || p.Shared {
 					continue
 				}
-				if pth := strings.TrimRight(p.Path, "/"); pth == adminsPath || pth == signinPath || pth == protectPath || pth == dnsPath || pth == checkoutPath || pth == agentPath || pth == lookPath || pth == dataPath || pth == statsServerPath || pth == waitingPath || pth == logsPath || pth == googlePath {
+				if pth := strings.TrimRight(p.Path, "/"); pth == adminsPath || pth == specPath || pth == signinPath || pth == protectPath || pth == dnsPath || pth == checkoutPath || pth == agentPath || pth == lookPath || pth == dataPath || pth == statsServerPath || pth == waitingPath || pth == logsPath || pth == googlePath {
 					continue // the app's own page there is reached by its own links
 				}
 				out = append(out, ux.Anchor{Label: p.LabelText(), URL: strings.TrimRight(p.Path, "/"), Level: p.Level})

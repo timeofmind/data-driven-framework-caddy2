@@ -170,6 +170,7 @@ type App struct {
 	// Admins page is, and the admins kept in the app's data as last read.
 	sections   []ux.Anchor
 	adminsPath string
+	specPath   string // the Specification page (spec.go)
 	// protectPath is where the Bot Protection page is ("": no bot defence).
 	protectPath string
 	// dnsPath is where the DNS page is ("": no zone kept by the server), and
@@ -447,6 +448,10 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		adminsAt = adminsPathTaken
 		cfg.Logger.Warn("the app has a page of its own where the server's Admins page goes; the server's is at "+adminsPathTaken, "page", p.File)
 	}
+	specAt := specPath
+	if p, _ := pages.Match(specPath); p != nil {
+		specAt = specPathTaken // the app's own page there stays the app's
+	}
 	// The Sign-in page is there when the routing names a signin listener,
 	// as a service is on the Service Configuration page when the routing
 	// names its listener.
@@ -544,13 +549,14 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 			a.privacyAt = at
 		}
 	}
-	adminSections, err := loadAdminSections(cfg.AppDir, pages, adminsAt, signinAt, protectAt, dnsAt, checkoutAt, agentAt, lookAt, dataAt, statsAt, waitingAt, logsAt, googleAt)
+	adminSections, err := loadAdminSections(cfg.AppDir, pages, adminsAt, specAt, signinAt, protectAt, dnsAt, checkoutAt, agentAt, lookAt, dataAt, statsAt, waitingAt, logsAt, googleAt)
 	if err != nil {
 		cancel()
 		reg.Close()
 		return nil, err
 	}
 	a.sections, a.adminsPath, a.signinPath, a.protectPath, a.dnsPath = adminSections, adminsAt, signinAt, protectAt, dnsAt
+	a.specPath = specAt
 	a.checkoutPath = checkoutAt
 	a.agentPath = agentAt
 	a.lookPath = lookAt
@@ -614,6 +620,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		Meta:         a.headMeta,
 		SolverScript: cfg.BotDefence, ChallengeHeader: challengeHeader, ChallengeValue: challengeValue,
 		Templates: serverTemplates(),
+		Routes:    webux.Routes{Spec: specAt},
 		Watch: func(n int) (<-chan runtime.Notice, func()) {
 			if a.Reg.View == nil {
 				return nil, func() {}
@@ -933,6 +940,8 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 		a.wrap(rq, a.dnsAdmin)
 	case path == a.adminsPath:
 		a.wrap(rq, a.adminsAdmin)
+	case path == a.specPath:
+		a.wrap(rq, a.specAdmin)
 	case path == a.signinPath && a.auth != nil:
 		a.wrap(rq, a.signinAdmin)
 	case path == "/signup" && a.auth != nil && (a.man.signupEnabled() || a.adminSignup(rq) != ""):
