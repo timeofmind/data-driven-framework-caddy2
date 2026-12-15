@@ -74,7 +74,7 @@ func TestRules(t *testing.T) {
 		t.Error("a walk's new stage should default to effort (default_expr through the trip)")
 	}
 	if !strings.Contains(form, `hidden disabled>Road<`) || strings.Contains(form, `disabled>Canal towpath<`) ||
-		!strings.Contains(form, `data-dd-given="{&#34;trip.mode&#34;:&#34;walk&#34;}"`) {
+		!strings.Contains(form, `data-dd-given="{&#34;trip_mode&#34;:&#34;walk&#34;}"`) {
 		t.Error("a stage of a walk should offer only walking paths, and be given the trip's mode")
 	}
 	code, body, _ = b.post("/c/stages/new?trip_id="+itoa(trip), url.Values{"trip_id": {itoa(trip)}, "by": {"time"}, "effort": {"7"}})
