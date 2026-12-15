@@ -1196,12 +1196,22 @@ func (a *App) resolveSession(rq *request) {
 	if a.auth == nil || rq.p != nil {
 		return
 	}
-	c, err := rq.r.Cookie(sessionCookie)
-	if err != nil || len(c.Value) != 64 {
-		return
+	// A browser may hold the cookie twice — one from before the app was shown
+	// in a frame (unpartitioned), one since (Partitioned): they are two cookies
+	// of one name, both sent, the older often first. The session is the first
+	// of them that names one, never simply the first sent: a stale cookie in
+	// front would otherwise sign nobody in, whatever the browser was just given.
+	var s *runtime.Record
+	hash, ok := "", false
+	for _, c := range rq.r.Cookies() {
+		if c.Name != sessionCookie || len(c.Value) != 64 {
+			continue
+		}
+		hash = tokenHash(c.Value)
+		if s, ok = a.sessionFor(rq.ctx(), hash); ok {
+			break
+		}
 	}
-	hash := tokenHash(c.Value)
-	s, ok := a.sessionFor(rq.ctx(), hash)
 	if !ok {
 		return
 	}
@@ -1268,11 +1278,17 @@ func (a *App) cookie(c *http.Cookie) *http.Cookie {
 }
 
 func (a *App) checkCSRF(rq *request, submitted string) bool {
-	c, err := rq.r.Cookie(csrfCookie)
-	if err != nil || len(c.Value) != 64 || len(submitted) != 64 {
+	if len(submitted) != 64 {
 		return false
 	}
-	return subtle.ConstantTimeCompare([]byte(c.Value), []byte(submitted)) == 1
+	// any cookie of the name (the browser may hold it twice: resolveSession)
+	match := 0
+	for _, c := range rq.r.Cookies() {
+		if c.Name == csrfCookie && len(c.Value) == 64 {
+			match |= subtle.ConstantTimeCompare([]byte(c.Value), []byte(submitted))
+		}
+	}
+	return match == 1
 }
 
 // ---- rate limiting for login / sign-up / uploads ----
