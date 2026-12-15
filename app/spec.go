@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/timeofmind/data-driven-framework-go/model"
 	"github.com/timeofmind/data-driven-framework-go/routing"
@@ -29,9 +30,12 @@ import (
 // read-only when it is there.
 //
 // An edit is a person's alone: one form, one textarea. Saving keeps a new
-// version — the whole text, who saved it and when — in the app's own data
-// (FrameworkSpecVersion), so it holds on every node at once and outlasts a
-// restart and a redeploy. It changes that document and nothing else: no
+// version — the whole text, who saved it and when — in the app's own data,
+// so it holds on every node at once and outlasts a restart and a redeploy.
+// A version is a head (FrameworkSpecVersion: its number, size, who, when)
+// and its text in parts, in order (FrameworkSpecPart), each small enough for
+// a text column of any store; the parts are written first and the head
+// last, so a version is there only when it is whole. It changes that document and nothing else: no
 // listener is told, no job runs, the app stays as it is. A version is never
 // changed or deleted; restoring one saves it again as the newest.
 //
@@ -44,22 +48,153 @@ const (
 	specPath      = "/admin/specification"
 	specPathTaken = "/admin/_specification" // when the app has its own page at specPath
 	// The app's own files, under its directory.
-	specFile     = "spec/business-logic.md"
-	specImplFile = "spec/implementation.md"
-	specClass    = "FrameworkSpecVersion"
-	// maxSpecBytes is the longest specification kept: what the column that
-	// holds it takes in every store (MySQL's TEXT is 64 KB).
-	maxSpecBytes = 60000
+	specFile      = "spec/business-logic.md"
+	specImplFile  = "spec/implementation.md"
+	specClass     = "FrameworkSpecVersion"
+	specPartClass = "FrameworkSpecPart"
+	// maxSpecBytes is the longest specification kept.
+	maxSpecBytes = 1 << 20
+	// specPartBytes is the most one part of a version's text holds as it is
+	// kept: under what a text column takes in every store (MySQL's TEXT is
+	// 64 KB).
+	specPartBytes = 60000
+	// specGuard stands at each end of a part as it is kept. A store trims a
+	// text; with the guards a part that starts or ends with a blank line or
+	// a space is kept to the byte.
+	specGuard = "|"
 	// specHistoryShown is how many versions the History view lists.
 	specHistoryShown = 100
 )
 
 // normSpec is a specification's text as it is kept and compared: its lines
-// ended one way, nothing before its first line or after its last (as a
-// store keeps a text).
+// ended one way, nothing before its first line or after its last, and every
+// byte of it text.
 func normSpec(s string) string {
+	s = strings.ToValidUTF8(s, "\uFFFD")
 	s = strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
 	return strings.TrimSpace(s)
+}
+
+// specSplit cuts a text into the parts it is kept in, each of at most
+// specPartBytes with its guards: between two characters, and after a line's
+// end where one is near enough. The parts joined are the text.
+func specSplit(text string) []string {
+	const most = specPartBytes - 2*len(specGuard)
+	var out []string
+	for len(text) > most {
+		cut := most
+		for cut > 0 && !utf8.RuneStart(text[cut]) {
+			cut--
+		}
+		if i := strings.LastIndexByte(text[:cut], '\n'); i >= cut/2 {
+			cut = i + 1
+		}
+		out, text = append(out, text[:cut]), text[cut:]
+	}
+	return append(out, text)
+}
+
+// specStore is where the versions are read: the app's data as a node holds
+// it (the page), or its database as it is now (the builder's command).
+type specStore struct {
+	ctx         context.Context
+	vers, parts *runtime.Handle
+	list        func(h *runtime.Handle, q runtime.Query) ([]*runtime.Record, error)
+}
+
+func (a *App) specStore(ctx context.Context) (*specStore, error) {
+	vers, err := a.Reg.Class(specClass)
+	if err != nil {
+		return nil, err
+	}
+	parts, err := a.Reg.Class(specPartClass)
+	if err != nil {
+		return nil, err
+	}
+	return &specStore{ctx: ctx, vers: vers, parts: parts, list: func(h *runtime.Handle, q runtime.Query) ([]*runtime.Record, error) { return h.List(ctx, q) }}, nil
+}
+
+// text is a version's text, its parts joined in order; false when the
+// version is not whole (a part is missing, or is not as it was written).
+func (st *specStore) text(head *runtime.Record) (string, bool, error) {
+	n := int(head.Int("parts"))
+	recs, err := st.list(st.parts, runtime.Query{Where: []runtime.Cond{runtime.Eq("version", head.Int("number"))}, OrderBy: "part", Limit: n + 1})
+	if err != nil {
+		return "", false, err
+	}
+	if n < 1 || len(recs) != n {
+		return "", false, nil
+	}
+	var b strings.Builder
+	for i, r := range recs {
+		kept := r.String("body")
+		if r.Int("part") != int64(i+1) || len(kept) < 2*len(specGuard) || !strings.HasPrefix(kept, specGuard) || !strings.HasSuffix(kept, specGuard) {
+			return "", false, nil
+		}
+		b.WriteString(kept[len(specGuard) : len(kept)-len(specGuard)])
+	}
+	if int64(b.Len()) != head.Int("size") {
+		return "", false, nil
+	}
+	return b.String(), true, nil
+}
+
+// latest is the newest saved version — the whole one of the highest number
+// — and its text; nil when nobody has saved one.
+func (st *specStore) latest() (*runtime.Record, string, error) {
+	recs, err := st.list(st.vers, runtime.Query{OrderBy: "number desc", Limit: 20})
+	if err != nil {
+		return nil, "", err
+	}
+	for _, r := range recs {
+		text, ok, err := st.text(r)
+		if err != nil {
+			return nil, "", err
+		}
+		if ok {
+			return r, text, nil
+		}
+	}
+	return nil, "", nil
+}
+
+// version is the saved version of a number, and its text.
+func (st *specStore) version(number string) (*runtime.Record, string, error) {
+	n, err := strconv.ParseInt(number, 10, 64)
+	if err != nil || n < 1 {
+		return nil, "", runtime.ErrNotFound
+	}
+	recs, err := st.list(st.vers, runtime.Query{Where: []runtime.Cond{runtime.Eq("number", n)}, Limit: 1})
+	if err != nil {
+		return nil, "", err
+	}
+	if len(recs) == 0 {
+		return nil, "", runtime.ErrNotFound
+	}
+	text, ok, err := st.text(recs[0])
+	if err != nil {
+		return nil, "", err
+	}
+	if !ok {
+		return nil, "", runtime.ErrNotFound
+	}
+	return recs[0], text, nil
+}
+
+// next is the number the next version takes: past every head, and past
+// every part (the parts of a save that did not finish keep their number).
+func (st *specStore) next() (int64, error) {
+	n := int64(0)
+	for h, slot := range map[*runtime.Handle]string{st.vers: "number", st.parts: "version"} {
+		recs, err := st.list(h, runtime.Query{OrderBy: slot + " desc", Limit: 1})
+		if err != nil {
+			return 0, err
+		}
+		if len(recs) > 0 {
+			n = max(n, recs[0].Int(slot))
+		}
+	}
+	return n + 1, nil
 }
 
 // specFileText reads one of the app's specification files: its text, and
@@ -73,49 +208,35 @@ func specFileText(dir, name string) (string, bool) {
 	return s, s != ""
 }
 
-// latestSpec is the newest saved version — the one of the highest number —,
-// nil when nobody has saved one.
-func latestSpec(ctx context.Context, h *runtime.Handle) (*runtime.Record, error) {
-	recs, err := h.List(ctx, runtime.Query{OrderBy: "number desc", Limit: 1})
-	if err != nil || len(recs) == 0 {
-		return nil, err
-	}
-	return recs[0], nil
-}
-
-// specVersion is the saved version of a number.
-func specVersion(ctx context.Context, h *runtime.Handle, number string) (*runtime.Record, error) {
-	n, err := strconv.ParseInt(number, 10, 64)
-	if err != nil || n < 1 {
-		return nil, runtime.ErrNotFound
-	}
-	return h.First(ctx, runtime.Query{Where: []runtime.Cond{runtime.Eq("number", n)}})
-}
-
-// keepSpec saves a text as the next version and answers it. Two admins who
-// save at one moment are given a number each: the number is unique, and the
-// one refused it takes the next.
-func (a *App) keepSpec(ctx context.Context, h *runtime.Handle, body, by string, restored int64) (*runtime.Record, error) {
+// keepSpec saves a text as the next version: its parts, then its head. Two
+// admins who save at one moment are given a number each: the number is
+// unique, and the one refused it takes the next.
+func (a *App) keepSpec(st *specStore, text, by string, restored int64) error {
 	var err error
 	for try := 0; try < 3; try++ {
-		var last *runtime.Record
-		if last, err = latestSpec(ctx, h); err != nil {
-			return nil, err
+		var n int64
+		if n, err = st.next(); err != nil {
+			return err
 		}
-		vals := map[string]any{"number": int64(1), "body": body, "size": int64(len(body)), "saved_by": by}
-		if last != nil {
-			vals["number"] = last.Int("number") + 1
+		chunks := specSplit(text)
+		for i, c := range chunks {
+			if err = st.parts.Save(st.ctx, st.parts.New(map[string]any{"version": n, "part": int64(i + 1), "body": specGuard + c + specGuard})); err != nil {
+				break
+			}
 		}
+		if err != nil {
+			continue
+		}
+		vals := map[string]any{"number": n, "size": int64(len(text)), "parts": int64(len(chunks)), "saved_by": by}
 		if restored > 0 {
 			vals["restored_from"] = restored
 		}
-		rec := h.New(vals)
-		if err = h.Save(ctx, rec); err == nil {
-			a.log.Info("specification saved", "version", vals["number"], "by", by, "bytes", len(body), "restored_from", restored)
-			return rec, nil
+		if err = st.vers.Save(st.ctx, st.vers.New(vals)); err == nil {
+			a.log.Info("specification saved", "version", n, "by", by, "bytes", len(text), "parts", len(chunks), "restored_from", restored)
+			return nil
 		}
 	}
-	return nil, err
+	return err
 }
 
 type specPage struct {
@@ -126,7 +247,7 @@ type specPage struct {
 	Ahead          bool // the current text is not the file's
 	HTML           template.HTML
 	Text           string
-	MaxChars       string
+	MaxSize        string
 	// The current version, when it is a saved one.
 	Version           int64
 	SavedBy, SavedAt  string
@@ -168,21 +289,20 @@ func (a *App) specAdmin(rq *request) error {
 		return err
 	}
 	ctx := rq.ctx()
-	h, err := a.Reg.Class(specClass)
+	st, err := a.specStore(ctx)
 	if err != nil {
 		return err
 	}
 	file, hasFile := specFileText(a.cfg.AppDir, specFile)
-	cur, err := latestSpec(ctx, h)
+	cur, text, err := st.latest()
 	if err != nil {
 		return err
 	}
-	text := file
-	if cur != nil {
-		text = normSpec(cur.String("body"))
+	if cur == nil {
+		text = file
 	}
 	pg := specPage{View: "read", HasFile: hasFile, HasDoc: text != "", Ahead: cur != nil && text != file, Text: text,
-		MaxChars: "60,000"}
+		MaxSize: "1 MB"}
 	_, pg.HasImplementation = specFileText(a.cfg.AppDir, specImplFile)
 	if cur != nil {
 		pg.Version, pg.SavedBy, pg.SavedAt = cur.Int("number"), cur.String("saved_by"), specTime(cur.String("created_at"))
@@ -193,8 +313,7 @@ func (a *App) specAdmin(rq *request) error {
 	if rq.r.Method == http.MethodPost {
 		f := rq.r.PostForm
 		keep := func(body string, from int64) error {
-			_, err := a.keepSpec(ctx, h, body, a.specActor(rq), from)
-			return err
+			return a.keepSpec(st, body, a.specActor(rq), from)
 		}
 		switch f.Get("action") {
 		case "save":
@@ -203,7 +322,7 @@ func (a *App) specAdmin(rq *request) error {
 			case body == "":
 				pg.Error = "The specification is empty, so nothing was saved. Write what the app does, then save."
 			case len(body) > maxSpecBytes:
-				pg.Error = fmt.Sprintf("The specification is too long to keep: %d bytes, and the most is %d. Nothing was saved. Shorten it, then save.", len(body), maxSpecBytes)
+				pg.Error = fmt.Sprintf("The specification is too long to keep: %d bytes, and the most is %d (1 MB). Nothing was saved. Shorten it, then save.", len(body), maxSpecBytes)
 			case body == text:
 				http.Redirect(rq.w, rq.r, here+"?saved=same", http.StatusSeeOther)
 				return nil
@@ -218,7 +337,7 @@ func (a *App) specAdmin(rq *request) error {
 			a.site.Render(a.webRequest(rq), "specification", "Specification", pg)
 			return nil
 		case "restore":
-			old, err := specVersion(ctx, h, f.Get("version"))
+			old, oldText, err := st.version(f.Get("version"))
 			if errors.Is(err, runtime.ErrNotFound) {
 				return errStatus(http.StatusNotFound, "There is no such version of the specification.")
 			}
@@ -226,11 +345,11 @@ func (a *App) specAdmin(rq *request) error {
 				return err
 			}
 			id := old.Int("number")
-			if normSpec(old.String("body")) == text {
+			if oldText == text {
 				http.Redirect(rq.w, rq.r, here+"?saved=same", http.StatusSeeOther)
 				return nil
 			}
-			if err := keep(old.String("body"), id); err != nil {
+			if err := keep(oldText, id); err != nil {
 				return err
 			}
 			http.Redirect(rq.w, rq.r, here+"?restored="+strconv.FormatInt(id, 10), http.StatusSeeOther)
@@ -241,14 +360,14 @@ func (a *App) specAdmin(rq *request) error {
 
 	switch view := q.Get("view"); {
 	case q.Get("version") != "":
-		old, err := specVersion(ctx, h, q.Get("version"))
+		old, oldText, err := st.version(q.Get("version"))
 		if errors.Is(err, runtime.ErrNotFound) {
 			return errStatus(http.StatusNotFound, "There is no such version of the specification.")
 		}
 		if err != nil {
 			return err
 		}
-		pg.View, pg.Shown, pg.HTML = "version", specRow(old, pg.Version), webux.Markdown(old.String("body"))
+		pg.View, pg.Shown, pg.HTML = "version", specRow(old, pg.Version), webux.Markdown(oldText)
 	case view == "edit":
 		pg.View = "edit"
 	case view == "changes":
@@ -258,9 +377,8 @@ func (a *App) specAdmin(rq *request) error {
 		}
 	case view == "history":
 		pg.View = "history"
-		// the list has no use for the versions' text
-		lctx := runtime.Omitting(ctx, map[string]map[string]bool{specClass: {"body": true}})
-		recs, err := h.List(lctx, runtime.Query{OrderBy: "number desc", Limit: specHistoryShown + 1})
+		// the heads alone: the list has no use for the versions' text
+		recs, err := st.list(st.vers, runtime.Query{OrderBy: "number desc", Limit: specHistoryShown + 1})
 		if err != nil {
 			return err
 		}
@@ -573,23 +691,24 @@ func Specification(ctx context.Context, dir, driver, dsn string) (*SpecReport, e
 		return nil, err
 	}
 	defer reg.Close()
-	h, err := reg.Class(specClass)
-	if err != nil {
+	st := &specStore{ctx: ctx, list: func(h *runtime.Handle, q runtime.Query) ([]*runtime.Record, error) { return h.ListSource(ctx, q) }}
+	if st.vers, err = reg.Class(specClass); err != nil {
 		return nil, err
 	}
-	recs, err := h.ListSource(ctx, runtime.Query{OrderBy: "number desc", Limit: 1})
+	if st.parts, err = reg.Class(specPartClass); err != nil {
+		return nil, err
+	}
+	r, body, err := st.latest()
 	if err != nil {
 		if missingTable(err) {
 			return out, nil // a database no node with the page has prepared yet holds none
 		}
 		return nil, err
 	}
-	if len(recs) == 0 {
+	if r == nil {
 		return out, nil
 	}
-	r := recs[0]
 	at := r.String("created_at")
-	body := normSpec(r.String("body"))
 	out.Source, out.Text = "saved", body+"\n"
 	out.Version, out.SavedBy, out.RestoredFrom = r.Int("number"), r.String("saved_by"), r.Int("restored_from")
 	out.SavedAt = strings.Replace(at[:min(len(at), 19)], " ", "T", 1) + "Z"

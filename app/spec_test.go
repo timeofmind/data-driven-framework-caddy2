@@ -2,12 +2,14 @@ package app
 
 import (
 	"context"
+	"html"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/timeofmind/data-driven-framework-go/runtime"
 )
@@ -21,6 +23,20 @@ func writeSpec(t *testing.T, dir, name, text string) {
 	if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// keptSpec is the text of a saved version as the app's data holds it.
+func keptSpec(t *testing.T, a *App, number string) string {
+	t.Helper()
+	st, err := a.specStore(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, text, err := st.version(number)
+	if err != nil {
+		t.Fatalf("version %s: %v", number, err)
+	}
+	return text
 }
 
 const builtSpec = "# Walk Club\n\nMembers log the walks they take.\n\n- A walk has a date\n- A walk has a route\n\nOfficers approve each walk.\n"
@@ -124,7 +140,7 @@ func TestSpecificationPage(t *testing.T) {
 		t.Fatalf("advice about a text that names nothing of the implementation:\n%s", body)
 	}
 	recs, err := a.Reg.MustClass(specClass).List(context.Background(), runtime.Query{})
-	if err != nil || len(recs) != 1 || recs[0].String("body") != strings.TrimSpace(edited) || recs[0].Int("number") != 1 || recs[0].String("saved_by") != "admin@example.com" || recs[0].Int("size") != int64(len(edited)-1) || recs[0].String("created_at") == "" {
+	if err != nil || len(recs) != 1 || keptSpec(t, a, "1") != strings.TrimSpace(edited) || recs[0].Int("number") != 1 || recs[0].Int("parts") != 1 || recs[0].String("saved_by") != "admin@example.com" || recs[0].Int("size") != int64(len(edited)-1) || recs[0].String("created_at") == "" {
 		t.Fatalf("the version kept: %v %+v", err, recs)
 	}
 	// The app's own file is as it was: a save changes the stored document alone.
@@ -163,7 +179,7 @@ func TestSpecificationPage(t *testing.T) {
 	if strings.Contains(body, "<li><code>under_score</code></li>") {
 		t.Fatalf("a word that is no name of the model is listed:\n%s", body)
 	}
-	if recs, _ := a.Reg.MustClass(specClass).List(context.Background(), runtime.Query{OrderBy: "number desc", Limit: 1}); len(recs) != 1 || recs[0].String("body") != strings.TrimSpace(named) {
+	if recs, _ := a.Reg.MustClass(specClass).List(context.Background(), runtime.Query{OrderBy: "number desc", Limit: 1}); len(recs) != 1 || keptSpec(t, a, "2") != strings.TrimSpace(named) {
 		t.Fatalf("the text was not saved as written: %+v", recs)
 	}
 	if _, body, _ := owner.get("/admin/specification"); strings.Contains(body, "implementation names") {
@@ -190,7 +206,7 @@ func TestSpecificationPage(t *testing.T) {
 		t.Fatalf("after the restore:\n%s", body)
 	}
 	recs, _ = a.Reg.MustClass(specClass).List(context.Background(), runtime.Query{OrderBy: "number"})
-	if len(recs) != 3 || recs[0].String("body") != strings.TrimSpace(edited) || recs[1].String("body") != strings.TrimSpace(named) || recs[2].String("body") != strings.TrimSpace(edited) || recs[2].Int("number") != 3 || recs[2].Int("restored_from") != 1 {
+	if len(recs) != 3 || keptSpec(t, a, "1") != strings.TrimSpace(edited) || keptSpec(t, a, "2") != strings.TrimSpace(named) || keptSpec(t, a, "3") != strings.TrimSpace(edited) || recs[2].Int("number") != 3 || recs[2].Int("restored_from") != 1 {
 		t.Fatalf("the versions after a restore (none is changed or removed): %+v", recs)
 	}
 	if _, body, _ := owner.get("/admin/specification?view=history"); !strings.Contains(body, "Version 3</a> (current)") || !strings.Contains(body, "version 1 restored") {
@@ -331,5 +347,139 @@ func TestSpecDiff(t *testing.T) {
 	}
 	if _, add, rem := specDiff(long("a"), long("b")); add != 3000 || rem != 3000 {
 		t.Fatalf("long texts: %d added, %d removed", add, rem)
+	}
+}
+
+// A long specification is kept in parts, each a text column's worth, and
+// read back as it was written to the byte: a part that would start or end
+// with a blank line or a space loses nothing to a store that trims a text.
+// A version is there only when all of it is.
+func TestSpecificationInParts(t *testing.T) {
+	if os.Getenv("DDF_TEST_MYSQL_DSN") != "" {
+		t.Skip("the routed fixture is SQLite")
+	}
+	// The parts are cut between characters, after a line's end where one is near.
+	for _, text := range []string{"", "x", strings.Repeat("é", 70000), strings.Repeat("a line\n", 20000), strings.Repeat("x", 59998), strings.Repeat("x", 59999), strings.Repeat("€", 19999) + "\n" + strings.Repeat("€", 30000)} {
+		parts := specSplit(text)
+		if strings.Join(parts, "") != text {
+			t.Fatalf("the parts of %d bytes are not the text", len(text))
+		}
+		for i, p := range parts {
+			if len(p)+2 > specPartBytes || !utf8.ValidString(p) || (p == "" && text != "") {
+				t.Fatalf("part %d of %d bytes: %d bytes, valid %v", i+1, len(text), len(p), utf8.ValidString(p))
+			}
+		}
+	}
+	if parts := specSplit(strings.Repeat("a line\n", 20000)); len(parts) != 3 || !strings.HasSuffix(parts[0], "\n") || !strings.HasSuffix(parts[1], "\n") {
+		t.Fatalf("lines are not kept whole: %d parts", len(parts))
+	}
+
+	dir := servicesFixture(t, true)
+	os.RemoveAll(filepath.Join(dir, "theme"))
+	key := []byte("0123456789abcdef0123456789abcdef")
+	a, srv := newServicesApp(t, dir, key)
+	owner := newBrowser(t, srv)
+	owner.signup("admin@example.com", "Owner")
+
+	// 200 KB of one unbroken line each side of blank lines and trailing spaces,
+	// placed where the parts are cut: a part begins and ends with them.
+	const most = specPartBytes - 2
+	var b strings.Builder
+	b.WriteString("# Long\n\n")
+	for b.Len() < 200000 {
+		at := (b.Len()/most + 1) * most // the next cut, were the text cut by size alone
+		b.WriteString(strings.Repeat("w", at-b.Len()-7))
+		b.WriteString("  \n\n\n \t ") // ... the cut falls among these
+		b.WriteString("  indented after a blank line, ending in spaces   \n\n\né")
+	}
+	b.WriteString("\n\nThe end.  \n\n")
+	written := b.String()
+	want := normSpec(written)
+	chunks := specSplit(want)
+	edges := 0
+	for _, c := range chunks {
+		if strings.TrimSpace(c) != c {
+			edges++
+		}
+	}
+	if len(want) < 200000 || len(chunks) < 4 || edges < 3 {
+		t.Fatalf("the text does not try the cuts: %d bytes, %d parts, %d that begin or end with space", len(want), len(chunks), edges)
+	}
+	if code, body, _ := owner.post("/admin/specification", url.Values{"action": {"save"}, "text": {strings.ReplaceAll(written, "\n", "\r\n")}}); code != http.StatusSeeOther {
+		t.Fatalf("saving 200 KB: %d %s", code, extractAlert(body))
+	}
+	if got := keptSpec(t, a, "1"); got != want {
+		t.Fatalf("the text read back is not the text saved: %d bytes of %d", len(got), len(want))
+	}
+	ctx := context.Background()
+	heads, _ := a.Reg.MustClass(specClass).List(ctx, runtime.Query{})
+	parts, _ := a.Reg.MustClass(specPartClass).List(ctx, runtime.Query{OrderBy: "part"})
+	if len(heads) != 1 || heads[0].Int("size") != int64(len(want)) || heads[0].Int("parts") != int64(len(chunks)) || len(parts) != len(chunks) {
+		t.Fatalf("the version kept: %d heads, %d parts of %d", len(heads), len(parts), len(chunks))
+	}
+	for i, p := range parts {
+		if p.Int("version") != 1 || p.Int("part") != int64(i+1) || len(p.String("body")) > specPartBytes || p.String("body") != "|"+chunks[i]+"|" {
+			t.Fatalf("part %d as kept: version %d, part %d, %d bytes", i+1, p.Int("version"), p.Int("part"), len(p.String("body")))
+		}
+	}
+	// The page shows it, the form holds it whole, and the builder reads the same.
+	if _, body, _ := owner.get("/admin/specification"); !strings.Contains(body, "Saved") && !strings.Contains(body, "Version 1, saved ") || !strings.Contains(body, "<p>The end.</p>") {
+		t.Fatalf("the page of a long specification")
+	}
+	if _, body, _ := owner.get("/admin/specification?view=edit"); !strings.Contains(body, html.EscapeString(want)+"</textarea>") {
+		t.Fatalf("the form does not hold the whole text")
+	}
+	if _, body, _ := owner.get("/admin/specification?view=history"); !strings.Contains(body, " KB</td>") {
+		t.Fatalf("the history of a long specification:\n%s", body)
+	}
+	rep, err := Specification(ctx, dir, "", "")
+	if err != nil || rep.Source != "saved" || rep.Version != 1 || rep.Text != want+"\n" {
+		t.Fatalf("the builder's read of a long specification: %v, %d bytes", err, len(rep.Text))
+	}
+	// Up to 1 MB is kept; more is refused.
+	big := strings.Repeat("A line of the specification.\n", (maxSpecBytes-100)/29)
+	if code, body, _ := owner.post("/admin/specification", url.Values{"action": {"save"}, "text": {big}}); code != http.StatusSeeOther {
+		t.Fatalf("saving nearly 1 MB: %d %s", code, extractAlert(body))
+	}
+	if got := keptSpec(t, a, "2"); got != strings.TrimSpace(big) {
+		t.Fatalf("nearly 1 MB read back: %d bytes of %d", len(got), len(big)-1)
+	}
+	if code, body, _ := owner.post("/admin/specification", url.Values{"action": {"save"}, "text": {strings.Repeat("x", maxSpecBytes+1)}}); code != http.StatusOK || !strings.Contains(body, `class="alert"`) {
+		t.Fatalf("saving more than 1 MB: %d", code)
+	}
+
+	// A version is whole or it is not there. Parts whose head was never written
+	// (a save that stopped) are no version, and the next save takes a number past them.
+	st, _ := a.specStore(ctx)
+	if err := st.parts.Save(ctx, st.parts.New(map[string]any{"version": int64(3), "part": int64(1), "body": "|left behind|"})); err != nil {
+		t.Fatal(err)
+	}
+	if cur, text, err := st.latest(); err != nil || cur.Int("number") != 2 || text != strings.TrimSpace(big) {
+		t.Fatalf("the current version beside parts with no head: %v", err)
+	}
+	if code, _, _ := owner.get("/admin/specification?version=3"); code != http.StatusNotFound {
+		t.Fatalf("parts with no head, opened as a version: %d", code)
+	}
+	if code, _, _ := owner.post("/admin/specification", url.Values{"action": {"save"}, "text": {"# Short again\n"}}); code != http.StatusSeeOther {
+		t.Fatalf("a save after one that stopped: %d", code)
+	}
+	if cur, text, _ := st.latest(); cur == nil || cur.Int("number") != 4 || text != "# Short again" {
+		t.Fatalf("the save after one that stopped: %+v %q", cur, text)
+	}
+	// A head whose parts are not all there is no version either: the one before it is current.
+	if err := st.vers.Save(ctx, st.vers.New(map[string]any{"number": int64(5), "size": int64(120000), "parts": int64(3), "saved_by": "x"})); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.parts.Save(ctx, st.parts.New(map[string]any{"version": int64(5), "part": int64(1), "body": "|only the first|"})); err != nil {
+		t.Fatal(err)
+	}
+	if cur, text, _ := st.latest(); cur == nil || cur.Int("number") != 4 || text != "# Short again" {
+		t.Fatalf("the current version beside a head without its parts: %+v", cur)
+	}
+	if rep, err := Specification(ctx, dir, "", ""); err != nil || rep.Version != 4 || rep.Text != "# Short again\n" {
+		t.Fatalf("the builder's read beside a head without its parts: %v %+v", err, rep)
+	}
+	if _, body, _ := owner.get("/admin/specification"); !strings.Contains(body, "Version 4, saved ") || !strings.Contains(body, "<h2>Short again</h2>") {
+		t.Fatalf("the page beside a head without its parts")
 	}
 }

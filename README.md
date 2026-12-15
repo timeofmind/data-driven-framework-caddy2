@@ -184,9 +184,16 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
   app's admins read and edit its business-logic specification: what the app does, in
   plain words, free of how it is built. The app's own `spec/business-logic.md` is the
   version the running app was built from; a save on the page keeps a new version — the
-  whole text, the admin who saved it, when — in the app's data (`FrameworkSpecVersion`,
-  table `dd_spec_versions`), so it holds on every node and outlasts a restart and a
-  redeploy. **Saving changes that document and nothing else**: no listener is told, no
+  whole text, up to 1 MB, the admin who saved it, when — in the app's data, so it holds
+  on every node and outlasts a restart and a redeploy: a head (`FrameworkSpecVersion`,
+  table `dd_spec_versions`: `number`, `size`, `parts`, `saved_by`, `restored_from`,
+  `created_at`) and the text in ordered parts (`FrameworkSpecPart`, table
+  `dd_spec_parts`: `version`, `part`, `body`), each at most 60,000 bytes — a text
+  column's worth in any store — and kept between two `|` guards so a store that trims a
+  text loses nothing at a cut. The parts are written first and the head last; a version
+  whose parts are not all there is not a version. An app with no
+  `spec/business-logic.md` starts and runs all the same (the page offers to start one):
+  it is the framework's `ddframework validate` that reports the missing file. **Saving changes that document and nothing else**: no listener is told, no
   job runs, the app stays as it is. Versions are numbered from 1 and never changed or
   deleted; History lists them and restores one by saving it again. The current text is
   the newest saved version, else the file; when it differs from the file the page says

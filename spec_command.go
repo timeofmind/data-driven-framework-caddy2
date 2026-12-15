@@ -27,6 +27,10 @@ version number, when it was saved and by whom; or, where nobody has saved one,
 the app's own spec/business-logic.md. It says whether the text differs from
 that file — whether the specification was edited since the app was built.
 
+A saved version's text is kept in parts (dd_spec_versions, dd_spec_parts) and is
+given here whole, as it was written; a version whose parts are not all there
+is passed over for the one before it.
+
 The versions are read from the app's database: --dsn, or the environment
 variable the routing names for it. An app with no routing file keeps them in
 the one database its server configures: give it with --dsn and --driver, or
