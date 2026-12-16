@@ -25,10 +25,11 @@ const (
 
 // adminNav is the admin area's navigation from its sections: the same, with
 // what is the server's own plumbing rather than the application's — Service
-// Configuration, the Data Manager and Logs — under Advanced, a menu at the
+// Configuration, the Specification (with its link to the app's diagrams),
+// the Data Manager and Logs — under Advanced, a menu at the
 // end, and the Stats pages (Server, and Google where the app has it) under
 // Stats, before it.
-func adminNav(sections []ux.Anchor, dataAt, statsAt, waitingAt, logsAt, googleAt string) []ux.Anchor {
+func adminNav(sections []ux.Anchor, specAt, dataAt, statsAt, waitingAt, logsAt, googleAt string) []ux.Anchor {
 	var nav, advanced, stats []ux.Anchor
 	for _, s := range sections {
 		switch {
@@ -37,7 +38,7 @@ func adminNav(sections []ux.Anchor, dataAt, statsAt, waitingAt, logsAt, googleAt
 				s.Label = "Service Configuration" // as its page is headed
 			}
 			advanced = append([]ux.Anchor{s}, advanced...) // first in the menu
-		case (dataAt != "" && s.URL == dataAt) || (logsAt != "" && s.URL == logsAt):
+		case (specAt != "" && s.URL == specAt) || (dataAt != "" && s.URL == dataAt) || (logsAt != "" && s.URL == logsAt):
 			advanced = append(advanced, s)
 		case (statsAt != "" && s.URL == statsAt) || (waitingAt != "" && s.URL == waitingAt) || (googleAt != "" && s.URL == googleAt):
 			stats = append(stats, s)

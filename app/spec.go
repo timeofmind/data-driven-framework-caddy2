@@ -241,6 +241,7 @@ func (a *App) keepSpec(st *specStore, text, by string, restored int64) error {
 
 type specPage struct {
 	View           string // read | edit | changes | history | version | implementation
+	Diagrams       string // where the app's UML diagrams are ("" = not served)
 	Message, Error string
 	HasDoc         bool // there is a specification: a saved version or the file
 	HasFile        bool // the app was built with one
@@ -302,7 +303,7 @@ func (a *App) specAdmin(rq *request) error {
 		text = file
 	}
 	pg := specPage{View: "read", HasFile: hasFile, HasDoc: text != "", Ahead: cur != nil && text != file, Text: text,
-		MaxSize: "1 MB"}
+		MaxSize: "1 MB", Diagrams: a.url(a.cfg.UMLPath)}
 	_, pg.HasImplementation = specFileText(a.cfg.AppDir, specImplFile)
 	if cur != nil {
 		pg.Version, pg.SavedBy, pg.SavedAt = cur.Int("number"), cur.String("saved_by"), specTime(cur.String("created_at"))

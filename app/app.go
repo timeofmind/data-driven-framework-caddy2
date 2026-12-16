@@ -265,9 +265,12 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		return nil, err
 	}
 	cfg.BasePath = strings.TrimRight(cfg.BasePath, "/")
-	if cfg.UMLPath != "" {
-		cfg.UMLPath = "/" + strings.Trim(cfg.UMLPath, "/")
+	// Every app has its diagrams: where the server names no place for them, they
+	// are in the admin area, for admins alone (linked from Specification).
+	if cfg.UMLPath == "" {
+		cfg.UMLPath, cfg.UMLAdmins = "/admin/diagrams", true
 	}
+	cfg.UMLPath = "/" + strings.Trim(cfg.UMLPath, "/")
 	if cfg.SessionTTL == 0 {
 		cfg.SessionTTL = 30 * 24 * time.Hour
 	}
@@ -613,7 +616,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	a.site, err = webux.New(webux.Options{
 		Engine: a.engine, Name: man.Name, Tagline: man.Tagline, Nav: man.Nav, ThemeDir: man.ThemeDir(), MobileDir: man.MobileDir(), Layout: man.Layout,
 		Signup: a.auth != nil && man.signupEnabled(), Reset: a.resetEnabled(), Log: cfg.Logger,
-		Upload: a.uploadView, UploadInfo: a.uploadInfo, AdminSections: adminNav(adminSections, dataAt, statsAt, waitingAt, logsAt, googleAt), AdminNotices: a.adminNotices, AdminSectionShown: a.adminSectionShown,
+		Upload: a.uploadView, UploadInfo: a.uploadInfo, AdminSections: adminNav(adminSections, specAt, dataAt, statsAt, waitingAt, logsAt, googleAt), AdminNotices: a.adminNotices, AdminSectionShown: a.adminSectionShown,
 		SupportOn:    a.agentOn,
 		Look:         a.lookOverlay,
 		Analytics:    a.analyticsFor,
