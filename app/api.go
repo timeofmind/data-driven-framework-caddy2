@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/timeofmind/data-driven-framework-go/changelog"
-	"github.com/timeofmind/data-driven-framework-go/listener"
+	"github.com/timeofmind/data-driven-framework-go/layer/internal/listener"
 	"net/http"
 	"strconv"
 	"time"

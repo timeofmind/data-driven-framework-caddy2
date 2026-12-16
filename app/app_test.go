@@ -26,7 +26,7 @@ import (
 	"github.com/muktihari/fit/profile/mesgdef"
 	"github.com/muktihari/fit/profile/typedef"
 
-	"github.com/timeofmind/data-driven-framework-go/listener"
+	"github.com/timeofmind/data-driven-framework-go/layer/internal/listener"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
 )
 

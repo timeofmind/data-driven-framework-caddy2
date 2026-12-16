@@ -15,7 +15,7 @@ import (
 
 	"github.com/timeofmind/data-driven-framework-caddy2/app/recordsapi"
 	"github.com/timeofmind/data-driven-framework-go/generator"
-	"github.com/timeofmind/data-driven-framework-go/listener"
+	"github.com/timeofmind/data-driven-framework-go/layer/internal/listener"
 	"github.com/timeofmind/data-driven-framework-go/model"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
 	"github.com/timeofmind/data-driven-framework-go/ux"
