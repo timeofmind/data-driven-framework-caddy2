@@ -556,7 +556,7 @@ func resetMySQL(t *testing.T, dsn string) {
 
 func TestUML(t *testing.T) {
 	a, srv := newTestApp(t)
-	a.cfg.UMLPath = "/uml"
+	a.cfg.UMLPath, a.cfg.UMLAdmins = "/uml", false // a place the server names, open to all
 	b := newBrowser(t, srv)
 	code, body, _ := b.get("/uml")
 	if code != http.StatusOK || !strings.Contains(body, "Class diagram") {

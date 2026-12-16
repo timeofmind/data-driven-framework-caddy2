@@ -180,6 +180,32 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
   webhooks: the framework registers for them from what the payment listener's type says,
   so the listener reads the call and each payment it names is asked about at once. A
   processor is told the address when its card is ticked and saved.
+- **Specification** (`/admin/specification`; `app/spec.go`) is the admin page where the
+  app's admins read and edit its business-logic specification: what the app does, in
+  plain words, free of how it is built. The app's own `spec/business-logic.md` is the
+  version the running app was built from; a save on the page keeps a new version — the
+  whole text, up to 1 MB, the admin who saved it, when — in the app's data, so it holds
+  on every node and outlasts a restart and a redeploy: a head (`FrameworkSpecVersion`,
+  table `dd_spec_versions`: `number`, `size`, `parts`, `saved_by`, `restored_from`,
+  `created_at`) and the text in ordered parts (`FrameworkSpecPart`, table
+  `dd_spec_parts`: `version`, `part`, `body`), each at most 60,000 bytes — a text
+  column's worth in any store — and kept between two `|` guards so a store that trims a
+  text loses nothing at a cut. The parts are written first and the head last; a version
+  whose parts are not all there is not a version. An app with no
+  `spec/business-logic.md` starts and runs all the same (the page offers to start one):
+  it is the framework's `ddframework validate` that reports the missing file. **Saving changes that document and nothing else**: no listener is told, no
+  job runs, the app stays as it is. Versions are numbered from 1 and never changed or
+  deleted; History lists them and restores one by saving it again. The current text is
+  the newest saved version, else the file; when it differs from the file the page says
+  the specification has been edited since the app was built and shows the changes line
+  by line. `spec/implementation.md`, where the app has it, is shown read-only. After a
+  save the page lists, as advice only, what in the text reads like an implementation
+  name. The page is a plain form with no script; it asks the level Services does.
+  `caddy specification --app DIR [--dsn DSN] [--driver mysql|sqlite] [--json]` (or
+  `app.Specification`) gives the app's builder the current text with its version, when
+  and by whom it was saved, and whether it is ahead of the app's file; it reads the app's
+  files and database and changes nothing. An app with a page of its own at
+  `/admin/specification` keeps it, and the server's is at `/admin/_specification`.
 - **The admin area** is the same in every app and styled by its theme: Service
   Configuration, **Media** (`/admin/media`) and **Admins** (`/admin/admins`) are the
   server's three sections (with **Sign-in**, **Bot Protection** and **DNS** when the app has them, and **Advanced** at the end of the menu, with **Service Configuration** and the **Data Manager** under it), and the app names its own in `admin.yaml` beside `app.yaml`
@@ -366,7 +392,7 @@ an hour — and what becomes of that is the app's routing: a mail listener with 
 holding `{{.base_url}}/reset?code={{.record.code}}`, or any other way the app sends it and
 words it. **The handler sends no mail itself**; an app with no such class offers no reset.
 The answer never says whether the account exists), a
-calendar's `/feed`, `/admin/services`, `/admin/checkout`, `/admin/media`, `/static/…`, `/_dd/…` (scripts, `/_dd/pay/…`,
+calendar's `/feed`, `/admin/services`, `/admin/checkout`, `/admin/media`, `/admin/admins`, `/admin/specification`, `/static/…`, `/_dd/…` (scripts, `/_dd/pay/…`,
 `/_dd/admin` for an admin link, `/_dd/media/…` for the Media page and members' pictures) and `/api/v1/…`;
 everything else falls through to the next handler. A page file may not claim
 `/admin/services` or `/admin/media`.

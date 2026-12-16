@@ -19,7 +19,7 @@ interface_views:
           set: {mine: "'1'"}
       - class: MeetEntry
         where: member_id == viewer.id
-        slots: {text: "{meet.name + ' (entered)'}"}
+        slots: {text: "{meet_name + ' (entered)'}"}
         legend:
           page: meet-entries
           set: {mine: "'1'"}

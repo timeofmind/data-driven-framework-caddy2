@@ -170,6 +170,7 @@ type App struct {
 	// Admins page is, and the admins kept in the app's data as last read.
 	sections   []ux.Anchor
 	adminsPath string
+	specPath   string // the Specification page (spec.go)
 	// protectPath is where the Bot Protection page is ("": no bot defence).
 	protectPath string
 	// dnsPath is where the DNS page is ("": no zone kept by the server), and
@@ -264,9 +265,12 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		return nil, err
 	}
 	cfg.BasePath = strings.TrimRight(cfg.BasePath, "/")
-	if cfg.UMLPath != "" {
-		cfg.UMLPath = "/" + strings.Trim(cfg.UMLPath, "/")
+	// Every app has its diagrams: where the server names no place for them, they
+	// are in the admin area, for admins alone (linked from Specification).
+	if cfg.UMLPath == "" {
+		cfg.UMLPath, cfg.UMLAdmins = "/admin/diagrams", true
 	}
+	cfg.UMLPath = "/" + strings.Trim(cfg.UMLPath, "/")
 	if cfg.SessionTTL == 0 {
 		cfg.SessionTTL = 30 * 24 * time.Hour
 	}
@@ -447,6 +451,10 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		adminsAt = adminsPathTaken
 		cfg.Logger.Warn("the app has a page of its own where the server's Admins page goes; the server's is at "+adminsPathTaken, "page", p.File)
 	}
+	specAt := specPath
+	if p, _ := pages.Match(specPath); p != nil {
+		specAt = specPathTaken // the app's own page there stays the app's
+	}
 	// The Sign-in page is there when the routing names a signin listener,
 	// as a service is on the Service Configuration page when the routing
 	// names its listener.
@@ -544,13 +552,14 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 			a.privacyAt = at
 		}
 	}
-	adminSections, err := loadAdminSections(cfg.AppDir, pages, adminsAt, signinAt, protectAt, dnsAt, checkoutAt, agentAt, lookAt, dataAt, statsAt, waitingAt, logsAt, googleAt)
+	adminSections, err := loadAdminSections(cfg.AppDir, pages, adminsAt, specAt, signinAt, protectAt, dnsAt, checkoutAt, agentAt, lookAt, dataAt, statsAt, waitingAt, logsAt, googleAt)
 	if err != nil {
 		cancel()
 		reg.Close()
 		return nil, err
 	}
 	a.sections, a.adminsPath, a.signinPath, a.protectPath, a.dnsPath = adminSections, adminsAt, signinAt, protectAt, dnsAt
+	a.specPath = specAt
 	a.checkoutPath = checkoutAt
 	a.agentPath = agentAt
 	a.lookPath = lookAt
@@ -607,13 +616,14 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	a.site, err = webux.New(webux.Options{
 		Engine: a.engine, Name: man.Name, Tagline: man.Tagline, Nav: man.Nav, ThemeDir: man.ThemeDir(), MobileDir: man.MobileDir(), Layout: man.Layout,
 		Signup: a.auth != nil && man.signupEnabled(), Reset: a.resetEnabled(), Log: cfg.Logger,
-		Upload: a.uploadView, UploadInfo: a.uploadInfo, AdminSections: adminNav(adminSections, dataAt, statsAt, waitingAt, logsAt, googleAt), AdminNotices: a.adminNotices, AdminSectionShown: a.adminSectionShown,
+		Upload: a.uploadView, UploadInfo: a.uploadInfo, AdminSections: adminNav(adminSections, specAt, dataAt, statsAt, waitingAt, logsAt, googleAt), AdminNotices: a.adminNotices, AdminSectionShown: a.adminSectionShown,
 		SupportOn:    a.agentOn,
 		Look:         a.lookOverlay,
 		Analytics:    a.analyticsFor,
 		Meta:         a.headMeta,
 		SolverScript: cfg.BotDefence, ChallengeHeader: challengeHeader, ChallengeValue: challengeValue,
 		Templates: serverTemplates(),
+		Routes:    webux.Routes{Spec: specAt},
 		Watch: func(n int) (<-chan runtime.Notice, func()) {
 			if a.Reg.View == nil {
 				return nil, func() {}
@@ -933,6 +943,8 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 		a.wrap(rq, a.dnsAdmin)
 	case path == a.adminsPath:
 		a.wrap(rq, a.adminsAdmin)
+	case path == a.specPath:
+		a.wrap(rq, a.specAdmin)
 	case path == a.signinPath && a.auth != nil:
 		a.wrap(rq, a.signinAdmin)
 	case path == "/signup" && a.auth != nil && (a.man.signupEnabled() || a.adminSignup(rq) != ""):
@@ -1187,12 +1199,22 @@ func (a *App) resolveSession(rq *request) {
 	if a.auth == nil || rq.p != nil {
 		return
 	}
-	c, err := rq.r.Cookie(sessionCookie)
-	if err != nil || len(c.Value) != 64 {
-		return
+	// A browser may hold the cookie twice — one from before the app was shown
+	// in a frame (unpartitioned), one since (Partitioned): they are two cookies
+	// of one name, both sent, the older often first. The session is the first
+	// of them that names one, never simply the first sent: a stale cookie in
+	// front would otherwise sign nobody in, whatever the browser was just given.
+	var s *runtime.Record
+	hash, ok := "", false
+	for _, c := range rq.r.Cookies() {
+		if c.Name != sessionCookie || len(c.Value) != 64 {
+			continue
+		}
+		hash = tokenHash(c.Value)
+		if s, ok = a.sessionFor(rq.ctx(), hash); ok {
+			break
+		}
 	}
-	hash := tokenHash(c.Value)
-	s, ok := a.sessionFor(rq.ctx(), hash)
 	if !ok {
 		return
 	}
@@ -1259,11 +1281,17 @@ func (a *App) cookie(c *http.Cookie) *http.Cookie {
 }
 
 func (a *App) checkCSRF(rq *request, submitted string) bool {
-	c, err := rq.r.Cookie(csrfCookie)
-	if err != nil || len(c.Value) != 64 || len(submitted) != 64 {
+	if len(submitted) != 64 {
 		return false
 	}
-	return subtle.ConstantTimeCompare([]byte(c.Value), []byte(submitted)) == 1
+	// any cookie of the name (the browser may hold it twice: resolveSession)
+	match := 0
+	for _, c := range rq.r.Cookies() {
+		if c.Name == csrfCookie && len(c.Value) == 64 {
+			match |= subtle.ConstantTimeCompare([]byte(c.Value), []byte(submitted))
+		}
+	}
+	return match == 1
 }
 
 // ---- rate limiting for login / sign-up / uploads ----

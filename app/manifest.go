@@ -191,7 +191,18 @@ func (m *Manifest) files(what string, globs []string) ([]string, error) {
 }
 
 // ModelFiles expands the model globs (sorted within each glob).
-func (m *Manifest) ModelFiles() ([]string, error) { return m.files("model", m.Model) }
+func (m *Manifest) ModelFiles() ([]string, error) {
+	files, err := m.files("model", m.Model)
+	if err != nil {
+		return nil, err
+	}
+	// The app's update maps (updates/*.yaml) are read with its model: each
+	// says how a class added at a revision of the model is populated from
+	// what the database already holds (the framework's model.Populate).
+	maps, _ := filepath.Glob(filepath.Join(m.dir, "updates", "*.yaml"))
+	sort.Strings(maps)
+	return append(files, maps...), nil
+}
 
 // PageFiles expands the pages globs.
 func (m *Manifest) PageFiles() ([]string, error) { return m.files("pages", m.Pages) }
