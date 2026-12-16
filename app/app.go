@@ -11,12 +11,10 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -25,7 +23,6 @@ import (
 	"time"
 
 	"github.com/timeofmind/data-driven-framework-go/expr"
-	"github.com/timeofmind/data-driven-framework-go/generator"
 	"github.com/timeofmind/data-driven-framework-go/host"
 	"github.com/timeofmind/data-driven-framework-go/model"
 	"github.com/timeofmind/data-driven-framework-go/routing"
@@ -159,8 +156,6 @@ type App struct {
 	engine         *ux.Engine
 	site           *webux.Site
 	auth           *runtime.Handle
-	bySlug         map[string]*runtime.Handle // API resources
-	limiter        *limiter
 	log            *slog.Logger
 	admins         map[string]bool // the owners: the configuration's admin logins
 	// The admin area: its sections with the level each asks for, where the
@@ -191,6 +186,7 @@ type App struct {
 	loc           *time.Location
 	signer        *ux.Signer
 	node          *host.Node
+	srv           *host.Server
 	bg            context.Context // the app's lifetime, for what runs in the background
 	// settingsMu: one pass at a time of opening destinations again with the
 	// stored settings (syncSettings).
@@ -280,8 +276,8 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	if len(key) == 0 {
 		key = []byte(randomToken())
 	}
-	a := &App{cfg: cfg, man: man, Model: m, Reg: reg, Pages: pages, bySlug: map[string]*runtime.Handle{},
-		limiter: newLimiter(), log: cfg.Logger, admins: map[string]bool{}, loc: loc, node: node, bg: bg}
+	a := &App{cfg: cfg, man: man, Model: m, Reg: reg, Pages: pages,
+		log: cfg.Logger, admins: map[string]bool{}, loc: loc, node: node, bg: bg}
 	for _, ad := range cfg.Admins {
 		if ad = strings.ToLower(strings.TrimSpace(ad)); ad != "" {
 			a.admins[ad] = true
@@ -418,13 +414,6 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	a.statsPath, a.logsPath = statsAt, logsAt
 	a.googlePath = googleAt
 	a.waitingPath = waitingAt
-	for _, n := range reg.ClassNames() {
-		if frameworkClass(n) {
-			continue
-		}
-		h := reg.MustClass(n)
-		a.bySlug[generator.ResourcePath(h.Class)] = h
-	}
 	if h, err := reg.AuthClass(); err == nil {
 		a.auth = h
 	}
@@ -507,6 +496,14 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	if err != nil {
 		return fail(err)
 	}
+	var unlisted []string // the server's own classes: not in the records' API
+	for _, n := range reg.ClassNames() {
+		if frameworkClass(n) {
+			unlisted = append(unlisted, n)
+		}
+	}
+	a.srv = host.NewServer(loaded, node, a.site, a.engine, a.signer, host.ServerOptions{BasePath: cfg.BasePath, SecureCookies: cfg.SecureCookies,
+		FramedBy: cfg.FramedBy, ClientIP: cfg.ClientIP, Unlisted: unlisted, Logger: cfg.Logger})
 	// What owners chose on the settings pages, as stored: read before the
 	// first request.
 	{
@@ -855,41 +852,31 @@ var (
 	errForbidden = errStatus(http.StatusForbidden, "You don't have permission to do that")
 )
 
-// wrap resolves the session and CSRF cookie, checks the CSRF token of a
-// POST, runs the handler, and renders an error page if it fails.
+// begin readies a request as the host does (host.Server.Begin): who the
+// browser is, its CSRF token, its saves known as its.
+func (a *App) begin(rq *request) {
+	wr := a.srv.Begin(rq.w, rq.r)
+	rq.r, rq.p, rq.session, rq.csrf = wr.R, wr.Viewer, wr.Session, wr.CSRF
+}
+
+// wrap readies the request, refuses a POST the host refuses (an expired
+// form, a guest network's too many changes), runs the handler, and renders
+// an error page if it fails.
 func (a *App) wrap(rq *request, fn func(*request) error) {
-	a.resolveSession(rq)
-	a.ensureCSRF(rq)
-	wr := a.webRequest(rq)
-	a.site.ByBrowser(wr) // what the browser's saves could not store, told; its saves known as its
-	rq.r = wr.R
-	if rq.r.Method == http.MethodPost && !a.fetchTokenOK(rq) && !a.checkCSRF(rq, rq.r.PostFormValue("_csrf")) {
-		if rq.r.PostFormValue("_json") == "1" {
-			writeJSON(rq, http.StatusForbidden, runtime.ErrorJSON(runtime.FailureForStatus(http.StatusForbidden, "Your page expired. Reload it and try again.", nil)))
+	a.begin(rq)
+	if rq.r.Method == http.MethodPost {
+		if status, msg := a.srv.PostRefused(a.webRequest(rq)); status != 0 {
+			if status == http.StatusForbidden && rq.r.PostFormValue("_json") == "1" {
+				writeJSON(rq, status, runtime.ErrorJSON(runtime.FailureForStatus(status, "Your page expired. Reload it and try again.", nil)))
+				return
+			}
+			a.renderError(rq, errStatus(status, msg))
 			return
 		}
-		a.renderError(rq, errStatus(http.StatusForbidden, "Your form expired. Go back, reload the page and try again."))
-		return
-	}
-	if rq.r.Method == http.MethodPost && rq.p != nil && rq.p.Guest && a.rateLimited(rq, "guest-write", a.man.GuestWritesPerHour(), time.Hour) {
-		a.renderError(rq, errStatus(http.StatusTooManyRequests, "Too many changes from your network. Please try again later."))
-		return
 	}
 	if err := fn(rq); err != nil {
 		a.renderError(rq, err)
 	}
-}
-
-// fetchTokenOK reports whether a POST carries a fetch token of this session:
-// it then proves the request came from a page the server issued (the
-// engine checks the page and view too).
-func (a *App) fetchTokenOK(rq *request) bool {
-	tok := rq.r.PostFormValue(ux.ParamFetch)
-	if tok == "" || rq.session == "" {
-		return false
-	}
-	c, ok := a.signer.Verify(tok)
-	return ok && c.Session == rq.session
 }
 
 func (a *App) renderError(rq *request, err error) {
@@ -913,8 +900,8 @@ func (a *App) requireLogin(rq *request) error {
 // ---- sessions ----
 
 const (
-	sessionCookie = "dd_session"
-	csrfCookie    = "dd_csrf"
+	sessionCookie = webux.SessionCookie
+	csrfCookie    = host.CSRFCookie
 )
 
 func tokenHash(tok string) string {
@@ -939,8 +926,9 @@ func (a *App) startSession(rq *request, principalID int64, rotate bool) error {
 		return err
 	}
 	if rotate {
-		rq.csrf = randomToken()
-		a.setCSRFCookie(rq)
+		wr := a.webRequest(rq)
+		a.srv.RotateCSRF(wr)
+		rq.csrf = wr.CSRF
 	}
 	rq.session = wr.Session
 	return nil
@@ -964,13 +952,6 @@ func (a *App) clearSession(w http.ResponseWriter) {
 
 func (a *App) endAllSessions(ctx context.Context, principalID int64) {
 	a.Reg.EndSessions(ctx, principalID)
-}
-
-func (a *App) resolveSession(rq *request) {
-	if a.auth == nil || rq.p != nil {
-		return
-	}
-	rq.p, rq.session = a.site.Session(rq.r) // the framework's sessions; who they make an admin is principal's
 }
 
 // principal is who an account's record makes its holder: an admin when the
@@ -1001,20 +982,8 @@ func (a *App) cookiePath() string {
 	return a.cfg.BasePath + "/"
 }
 
-// ---- CSRF (double-submit cookie) ----
-
-func (a *App) ensureCSRF(rq *request) {
-	if c, err := rq.r.Cookie(csrfCookie); err == nil && len(c.Value) == 64 {
-		rq.csrf = c.Value
-		return
-	}
-	rq.csrf = randomToken()
-	a.setCSRFCookie(rq)
-}
-
-func (a *App) setCSRFCookie(rq *request) {
-	http.SetCookie(rq.w, a.cookie(&http.Cookie{Name: csrfCookie, Value: rq.csrf, Path: a.cookiePath(), HttpOnly: true,
-		Secure: a.cfg.SecureCookies, SameSite: http.SameSiteLaxMode}))
+func (a *App) checkCSRF(rq *request, submitted string) bool {
+	return a.srv.CSRFOK(a.webRequest(rq), submitted)
 }
 
 // cookie is c as the app sets it: as it is, or, for an app shown in another
@@ -1027,72 +996,13 @@ func (a *App) cookie(c *http.Cookie) *http.Cookie {
 	return c
 }
 
-func (a *App) checkCSRF(rq *request, submitted string) bool {
-	if len(submitted) != 64 {
-		return false
-	}
-	// any cookie of the name (the browser may hold it twice: resolveSession)
-	match := 0
-	for _, c := range rq.r.Cookies() {
-		if c.Name == csrfCookie && len(c.Value) == 64 {
-			match |= subtle.ConstantTimeCompare([]byte(c.Value), []byte(submitted))
-		}
-	}
-	return match == 1
-}
-
-// ---- rate limiting for login / sign-up / uploads ----
-
-type limiter struct {
-	mu   sync.Mutex
-	hits map[string][]time.Time
-}
-
-func newLimiter() *limiter { return &limiter{hits: map[string][]time.Time{}} }
-
-// allow records a hit for key and reports whether it is within n per window.
-func (l *limiter) allow(key string, n int, window time.Duration) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	now := time.Now()
-	cut := now.Add(-window)
-	kept := l.hits[key][:0]
-	for _, t := range l.hits[key] {
-		if t.After(cut) {
-			kept = append(kept, t)
-		}
-	}
-	if len(kept) >= n {
-		l.hits[key] = kept
-		return false
-	}
-	l.hits[key] = append(kept, now)
-	if len(l.hits) > 10000 { // bound memory under abuse
-		for k, v := range l.hits {
-			if len(v) == 0 || v[len(v)-1].Before(cut) {
-				delete(l.hits, k)
-			}
-		}
-	}
-	return true
-}
-
-func (a *App) clientIP(r *http.Request) string {
-	if a.cfg.ClientIP != nil {
-		if ip := a.cfg.ClientIP(r); ip != "" {
-			return ip
-		}
-	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
-}
-
+// rateLimited records an action of the request's address and reports
+// whether it is past n in the window (the host's limits).
 func (a *App) rateLimited(rq *request, action string, n int, window time.Duration) bool {
-	return !a.limiter.allow(action+"|"+a.clientIP(rq.r), n, window)
+	return a.srv.Limited(a.webRequest(rq), action, n, window)
 }
+
+func (a *App) clientIP(r *http.Request) string { return a.srv.ClientIP(r) }
 
 // origin is a URL's scheme and host ("" for one without both).
 func origin(u string) string {

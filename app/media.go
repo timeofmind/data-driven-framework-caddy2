@@ -204,8 +204,7 @@ func (a *App) mediaAPI(rq *request, parts []string) {
 	if len(parts) == 1 && parts[0] == "" {
 		parts = nil
 	}
-	a.resolveSession(rq)
-	a.ensureCSRF(rq)
+	a.begin(rq)
 	rq.w.Header().Set("Cache-Control", "no-store")
 	if err := a.mediaRoute(rq, parts); err != nil {
 		a.apiError(rq, err)

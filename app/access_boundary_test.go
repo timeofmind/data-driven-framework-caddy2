@@ -11,7 +11,7 @@ import (
 
 // Nowhere in the handler is a record read for someone by narrowing a query
 // or checking a loaded record by hand: that is Handle.For(principal)'s. (The
-// records' API cannot at all: it is a package of its own, app/recordsapi.)
+// records' API cannot at all: it is a package of its own, the framework's host/recordsapi.)
 func TestTheHandlerReadsForSomeoneThroughTheGuardedRecords(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {

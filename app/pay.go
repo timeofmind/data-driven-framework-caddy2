@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/timeofmind/data-driven-framework-caddy2/app/recordsapi"
 	"github.com/timeofmind/data-driven-framework-go/generator"
+	"github.com/timeofmind/data-driven-framework-go/host/recordsapi"
 	"github.com/timeofmind/data-driven-framework-go/layer"
 	"github.com/timeofmind/data-driven-framework-go/layer/flow"
 	"github.com/timeofmind/data-driven-framework-go/model"
@@ -263,7 +263,7 @@ func (a *App) payHook(w http.ResponseWriter, r *http.Request, rest string) {
 	// the address as a whole, when it is called more than every processor
 	// together would.
 	ip := a.clientIP(r)
-	if !a.limiter.allow("payhook|"+ip, payHookPerCaller, time.Minute) || !a.limiter.allow("payhook*|"+name, payHookInAll, time.Minute) {
+	if !a.Reg.Allow("payhook|"+ip, payHookPerCaller, time.Minute) || !a.Reg.Allow("payhook*|"+name, payHookInAll, time.Minute) {
 		a.log.Warn("a call to the payment webhook address was dropped: too many", "listener", name, "provider", provider, "from", ip)
 		w.Header().Set("Retry-After", "60")
 		http.Error(w, "too many", http.StatusTooManyRequests)
