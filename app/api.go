@@ -70,7 +70,7 @@ func (a *App) apiRoute(rq *request, parts []string) error {
 		// app's is in it.
 		return writeJSON(rq, http.StatusOK, map[string]any{"data": ux.Look()})
 	case len(parts) == 1 && parts[0] == "me":
-		out := map[string]any{"authenticated": rq.p != nil, "csrf_token": rq.csrf, "guests": a.guestsOffered()}
+		out := map[string]any{"authenticated": rq.p != nil, "csrf_token": rq.csrf, "guests": a.site.GuestsOffered()}
 		if rq.p != nil {
 			out["id"], out["name"], out["admin"], out["guest"] = rq.p.ID, rq.p.Name, rq.p.Admin, rq.p.Guest
 		}
@@ -145,8 +145,8 @@ func (a *App) apiRoute(rq *request, parts []string) error {
 			return errNotFound
 		}
 		if len(parts) == 1 && m == http.MethodPost {
-			if rq.p == nil && a.guestsOffered() && runtime.GuestsMay(h.Class) {
-				if _, err := a.newGuest(rq); err != nil { // a visitor's first cart makes them a guest
+			if rq.p == nil && a.site.GuestsOffered() && runtime.GuestsMay(h.Class) {
+				if _, err := a.webRequest(rq).Guest(); err != nil { // a visitor's first cart makes them a guest
 					return err
 				}
 			}

@@ -511,7 +511,7 @@ func (a *App) signinReturn(rq *request, p *signinProvider, meta *oidcMeta) error
 	if err := a.startSession(rq, acc.ID(), true); err != nil {
 		return err
 	}
-	if err := a.adoptGuest(rq, guest, acc.ID()); err != nil {
+	if err := a.site.AdoptGuest(rq.ctx(), guest, acc.ID()); err != nil {
 		a.log.Error("adopting a guest's rows failed; signed in without them", "guest", guest.ID, "account", acc.ID(), "error", err)
 	}
 	a.log.Info("signed in with a provider", "provider", p.Name, "id", acc.ID())
@@ -564,7 +564,7 @@ func (a *App) signinJoined(rq *request, p *signinProvider) error {
 	if err := a.startSession(rq, acc.ID(), true); err != nil {
 		return err
 	}
-	if err := a.adoptGuest(rq, guest, acc.ID()); err != nil {
+	if err := a.site.AdoptGuest(rq.ctx(), guest, acc.ID()); err != nil {
 		a.log.Error("adopting a guest's rows failed; signed in without them", "guest", guest.ID, "account", acc.ID(), "error", err)
 	}
 	a.log.Info("a provider was joined to an account", "provider", p.Name, "id", acc.ID())

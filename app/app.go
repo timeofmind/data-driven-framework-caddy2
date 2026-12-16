@@ -463,6 +463,11 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	if cfg.BotDefence != "" && challengeHeader == "" {
 		challengeHeader, challengeValue = "X-SiteProtect", "challenge"
 	}
+	keepFor, err := man.GuestKeepFor()
+	if err != nil {
+		return fail(fmt.Errorf("app.yaml: %w", err))
+	}
+	guests := webux.GuestPolicy{Display: man.Guests.Display, PerHour: man.Guests.PerHour, WritesPerHour: man.Guests.WritesPerHour, KeepFor: keepFor}
 	a.site, err = webux.New(webux.Options{
 		Engine: a.engine, Name: man.Name, Tagline: man.Tagline, Nav: man.Nav, ThemeDir: man.ThemeDir(), MobileDir: man.MobileDir(), Layout: man.Layout,
 		Signup: a.auth != nil && man.SignupEnabled(), Reset: a.resetEnabled(), Log: cfg.Logger,
@@ -470,7 +475,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		Look:      a.lookOverlay,
 		Analytics: a.analyticsFor,
 		Meta:      a.headMeta,
-		Principal: a.principal, SessionTTL: cfg.SessionTTL, SecureCookies: cfg.SecureCookies,
+		Principal: a.principal, SessionTTL: cfg.SessionTTL, SecureCookies: cfg.SecureCookies, Guests: guests,
 		SolverScript: cfg.BotDefence, ChallengeHeader: challengeHeader, ChallengeValue: challengeValue,
 		Templates: serverTemplates(),
 		Routes:    webux.Routes{Spec: specAt},
@@ -823,9 +828,13 @@ func (rq *request) ctx() context.Context {
 }
 
 func (a *App) webRequest(rq *request) *webux.Request {
-	wr := &webux.Request{W: rq.w, R: rq.r, Viewer: rq.p, CSRF: rq.csrf, Base: a.cfg.BasePath, Session: rq.session}
-	if a.guestsOffered() {
-		wr.Guest = func() (*runtime.Principal, error) { return a.newGuest(rq) }
+	wr := &webux.Request{W: rq.w, R: rq.r, Viewer: rq.p, CSRF: rq.csrf, Base: a.cfg.BasePath, Session: rq.session, Caller: a.clientIP(rq.r)}
+	if rq.p == nil && a.site.GuestsOffered() {
+		wr.Guest = func() (*runtime.Principal, error) { // the framework's guests; the request goes on as the guest
+			p, err := a.site.NewGuest(wr)
+			rq.p, rq.session = wr.Viewer, wr.Session
+			return p, err
+		}
 	}
 	return wr
 }
@@ -925,18 +934,15 @@ func randomToken() string {
 // token too — at a sign-in or sign-up, where the privilege changes; not when a
 // visitor becomes a guest, so a client's token stays good across that write.
 func (a *App) startSession(rq *request, principalID int64, rotate bool) error {
-	tok, err := a.Reg.StartSession(rq.ctx(), principalID, a.cfg.SessionTTL)
-	if err != nil {
+	wr := a.webRequest(rq)
+	if _, err := a.site.StartSession(wr, principalID); err != nil { // the framework's session (idle guests swept)
 		return err
 	}
-	a.sweepGuests(rq.ctx(), principalID) // a few idle guests go, as expired sessions do
-	http.SetCookie(rq.w, a.cookie(&http.Cookie{Name: sessionCookie, Value: tok, Path: a.cookiePath(), HttpOnly: true,
-		Secure: a.cfg.SecureCookies, SameSite: http.SameSiteLaxMode, MaxAge: int(a.cfg.SessionTTL.Seconds())}))
 	if rotate {
 		rq.csrf = randomToken()
 		a.setCSRFCookie(rq)
 	}
-	rq.session = tokenHash(tok)
+	rq.session = wr.Session
 	return nil
 }
 

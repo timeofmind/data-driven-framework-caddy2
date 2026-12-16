@@ -166,7 +166,7 @@ func (a *App) login(rq *request) error {
 			// A guest's rows (a cart) come along, whole or not at all. If that
 			// fails the person is signed in all the same; the guest row and
 			// its rows are left as they were, and the failure is logged.
-			if err := a.adoptGuest(rq, guest, rec.ID()); err != nil {
+			if err := a.site.AdoptGuest(rq.ctx(), guest, rec.ID()); err != nil {
 				a.log.Error("adopting a guest's rows failed; signed in without them", "guest", guest.ID, "account", rec.ID(), "error", err)
 			}
 			if next == "" {

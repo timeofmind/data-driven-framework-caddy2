@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -62,8 +64,14 @@ func TestGuestMintKeepsCSRF(t *testing.T) {
 
 // Idle guests are swept after guests.keep_for, with what they own.
 func TestIdleGuestSwept(t *testing.T) {
-	a, srv := newTestApp(t)
-	a.man.Guests.KeepFor = "1ms"
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS(fixtureApp)); err != nil {
+		t.Fatal(err)
+	}
+	f, _ := os.OpenFile(filepath.Join(dir, "app.yaml"), os.O_APPEND|os.O_WRONLY, 0)
+	f.WriteString("guests: {keep_for: 1ms}\n")
+	f.Close()
+	a, srv := newTestAppAt(t, dir)
 	vis := newBrowser(t, srv)
 	draft := vis.create("/c/routes/guest", url.Values{"name": {"Old draft"}, "distance_km": {"1"}})
 	members := a.Reg.MustClass("Member")
