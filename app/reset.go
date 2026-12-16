@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/timeofmind/data-driven-framework-go/layer/internal/listener"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
 )
 
@@ -43,8 +42,8 @@ func (a *App) resetClass() string {
 // outletOpen reports whether a listener of the routing is a destination
 // that is open: one a question can be put to (Registry.Ask).
 func (a *App) outletOpen(name string) bool {
-	_, ok := listener.Unwrap(a.Reg.Listeners[name]).(*listener.Outlet)
-	return ok
+	st, ok := a.Reg.Listeners()[name]
+	return ok && st.Destination
 }
 
 func (a *App) resetTTL() time.Duration {

@@ -5,10 +5,9 @@ import (
 	"sort"
 	"strconv"
 
+	"github.com/timeofmind/data-driven-framework-go/layer"
 	"github.com/timeofmind/data-driven-framework-go/layer/flow"
-	"github.com/timeofmind/data-driven-framework-go/layer/internal/listener"
 	"github.com/timeofmind/data-driven-framework-go/routing"
-	"github.com/timeofmind/data-driven-framework-listeners/endpoint"
 )
 
 // Services an owner activates (Service Configuration's "Unused services").
@@ -120,12 +119,7 @@ func (a *App) serviceProblem(cfg flow.Config, routed bool, stored map[string]str
 		return a.Reg.Unconfigured(cfg.Name)
 	}
 	cfg.Model, cfg.Settings = a.Model, withStored(nil, stored)
-	l, err := listener.Open(cfg)
-	if err != nil {
-		return err
-	}
-	l.Close()
-	return nil
+	return layer.CanOpen(cfg)
 }
 
 type unusedView struct{ Type, Summary string }
@@ -137,7 +131,7 @@ func (a *App) unusedKinds() []unusedView {
 	var out []unusedView
 	seen := map[string]bool{}
 	for typ, info := range infosByType() {
-		if _, _, isEndpoint := endpoint.Lookup(typ); !isEndpoint {
+		if _, isEndpoint := flow.Describes(typ); !isEndpoint {
 			continue // a store the app's records are kept in, not a service data flows to
 		}
 		if info.Private || info.Planned || seen[info.Summary] || info.Summary == "" {

@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/timeofmind/data-driven-framework-go/layer/flow"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
-	"github.com/timeofmind/data-driven-framework-listeners/endpoint"
 )
 
 // Stats and Logs: two of the admin area's own pages (the framework's
@@ -250,7 +250,7 @@ func (a *App) logsAsk(rq *request) error {
 	reply, err := a.Reg.Ask(ctx, name, fields)
 	if err != nil {
 		f := runtime.FailureOf(err)
-		if f != nil && (f.Cause == endpoint.Forbidden || f.Cause == endpoint.Unauthorized) {
+		if f != nil && (f.Cause == flow.Forbidden || f.Cause == flow.Unauthorized) {
 			return said("This app's key may write to its log and may not read it yet.")
 		}
 		a.log.Warn("the log could not be read", "listener", name, "error", err)

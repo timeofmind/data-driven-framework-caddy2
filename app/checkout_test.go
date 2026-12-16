@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/timeofmind/data-driven-framework-go/layer/internal/listener"
+	"github.com/timeofmind/data-driven-framework-go/layer/layertest"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
 	"github.com/timeofmind/data-driven-framework-listeners/endpoint"
 )
@@ -36,11 +36,9 @@ func (s *stubEndpoint) Close() error { return nil }
 // the routing sends it are answered by answer.
 func stubListener(t *testing.T, a *App, name string, answer func(m *endpoint.Message) (endpoint.Reply, error)) {
 	t.Helper()
-	o, ok := listener.Unwrap(a.Reg.Listeners[name]).(*listener.Outlet)
-	if !ok {
+	if !layertest.StandIn(a.Reg.Layer(), name, &stubEndpoint{answer: answer}) {
 		t.Fatalf("listener %s is not a destination that is open", name)
 	}
-	o.Dest = &stubEndpoint{answer: answer}
 }
 
 // checkoutFixture is the services fixture with a Payment class routed to the

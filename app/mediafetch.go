@@ -15,7 +15,6 @@ import (
 
 	"github.com/timeofmind/data-driven-framework-go/layer/flow"
 	"github.com/timeofmind/data-driven-framework-go/routing"
-	"github.com/timeofmind/data-driven-framework-listeners/endpoint"
 	"github.com/timeofmind/data-driven-framework-listeners/media"
 )
 
@@ -81,10 +80,10 @@ func (a *App) mediaFetch(rq *request, c *media.Client) error {
 	defer cancel()
 	reply, err := a.Reg.Ask(ctx, name, map[string]any{"url": req.URL})
 	if err != nil {
-		var f *endpoint.Failure
+		var f *flow.Failure
 		if errors.As(err, &f) {
 			status := http.StatusBadGateway
-			if f.Cause == endpoint.Invalid || f.Cause == endpoint.Refused {
+			if f.Cause == flow.Invalid || f.Cause == flow.Refused {
 				status = http.StatusUnprocessableEntity
 			}
 			return errStatus(status, f.Message)

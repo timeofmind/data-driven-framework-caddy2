@@ -15,12 +15,11 @@ import (
 
 	"github.com/timeofmind/data-driven-framework-caddy2/app/recordsapi"
 	"github.com/timeofmind/data-driven-framework-go/generator"
+	"github.com/timeofmind/data-driven-framework-go/layer"
 	"github.com/timeofmind/data-driven-framework-go/layer/flow"
-	"github.com/timeofmind/data-driven-framework-go/layer/internal/listener"
 	"github.com/timeofmind/data-driven-framework-go/model"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
 	"github.com/timeofmind/data-driven-framework-go/ux"
-	"github.com/timeofmind/data-driven-framework-listeners/endpoint"
 	"github.com/timeofmind/data-driven-framework-listeners/payment"
 )
 
@@ -46,7 +45,7 @@ import (
 const payPath = "/_dd/pay"
 
 // isPaymentType reports whether a listener type is the payment listener's.
-func isPaymentType(typ string) bool { return typ == payment.GatewayType }
+func isPaymentType(typ string) bool { return typ == paymentType }
 
 // payProvider is a processor a payment listener's owner turned on: the name
 // a payment's provider holds, and the processor it is (the same, unless the
@@ -110,7 +109,7 @@ func (a *App) payListenersFor(class string) []string {
 // payMode is a payment listener's mode as it is opened: test (until its
 // owner says live, and always on a staging copy) or live.
 func (a *App) payMode(name string) string {
-	if listener.Staging() || strings.TrimSpace(a.Reg.Settings(name)["mode"]) != "live" {
+	if layer.Staging() || strings.TrimSpace(a.Reg.Settings(name)["mode"]) != "live" {
 		return "test"
 	}
 	return "live"
@@ -292,7 +291,7 @@ func (a *App) payHook(w http.ResponseWriter, r *http.Request, rest string) {
 		sentTo = u + "/" + url.PathEscape(provider)
 	}
 	err = a.Reg.Push(r.Context(), runtime.WebhookRoute(name), map[string]any{"provider": provider, "body": body, "form": form, "headers": headers, "url": sentTo})
-	var f *endpoint.Failure
+	var f *flow.Failure
 	switch {
 	case err == nil:
 		a.log.Info("payment webhook", "listener", name, "provider", provider)

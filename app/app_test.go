@@ -26,7 +26,7 @@ import (
 	"github.com/muktihari/fit/profile/mesgdef"
 	"github.com/muktihari/fit/profile/typedef"
 
-	"github.com/timeofmind/data-driven-framework-go/layer/internal/listener"
+	"github.com/timeofmind/data-driven-framework-go/layer/layertest"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
 )
 
@@ -589,13 +589,13 @@ func TestUML(t *testing.T) {
 // never reaches for one: it only asks (Registry.Ask) and pushes.
 func endpointOf[T any](t *testing.T, a *App, name string) T {
 	t.Helper()
-	o, ok := listener.Unwrap(a.Reg.Listeners[name]).(*listener.Outlet)
+	ep, ok := layertest.EndpointOf(a.Reg.Layer(), name)
 	if !ok {
 		t.Fatalf("listener %s is not a destination that is open", name)
 	}
-	d, ok := o.Dest.(T)
+	d, ok := ep.(T)
 	if !ok {
-		t.Fatalf("listener %s is a %T", name, o.Dest)
+		t.Fatalf("listener %s is a %T", name, ep)
 	}
 	return d
 }

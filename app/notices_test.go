@@ -49,7 +49,7 @@ func TestAdminNoticeWhenTheDatabaseRefuses(t *testing.T) {
 	wait("a quiet admin area", false)
 	ctx := context.Background()
 	table := a.auth.Class.EffectiveTable()
-	if _, err := a.Reg.DB.ExecContext(ctx, `CREATE TRIGGER refuse BEFORE INSERT ON "`+table+`" BEGIN SELECT RAISE(ABORT, 'the table will not take it'); END`); err != nil {
+	if _, err := a.Reg.ExecSQL(ctx, `CREATE TRIGGER refuse BEFORE INSERT ON "`+table+`" BEGIN SELECT RAISE(ABORT, 'the table will not take it'); END`); err != nil {
 		t.Fatal(err)
 	}
 	newBrowser(t, srv).signup("bea@example.com", "Bea") // saved: kept in the log, refused by the database
@@ -69,7 +69,7 @@ func TestAdminNoticeWhenTheDatabaseRefuses(t *testing.T) {
 	if _, body, _ := owner.get("/"); strings.Contains(body, "Saved changes are not reaching the database") {
 		t.Fatal("the notice is shown outside the admin area")
 	}
-	if _, err := a.Reg.DB.ExecContext(ctx, `DROP TRIGGER refuse`); err != nil {
+	if _, err := a.Reg.ExecSQL(ctx, `DROP TRIGGER refuse`); err != nil {
 		t.Fatal(err)
 	}
 	wait("the notice to go once the database takes it", false)

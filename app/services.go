@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/timeofmind/data-driven-framework-listeners/google"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -13,8 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/timeofmind/data-driven-framework-go/layer"
 	"github.com/timeofmind/data-driven-framework-go/layer/flow"
-	"github.com/timeofmind/data-driven-framework-go/layer/internal/listener"
 	"github.com/timeofmind/data-driven-framework-go/routing"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
 	"github.com/timeofmind/data-driven-framework-go/ux"
@@ -131,7 +130,7 @@ func configurableOf(rt *routing.Routing, activated map[string]string) []string {
 		if sources[name] {
 			continue
 		}
-		if info, ok := infos[cfg.Type]; !ok || info.Private || cfg.Type == listener.SigninType || cfg.Type == google.Type { // signin and google have their own pages
+		if info, ok := infos[cfg.Type]; !ok || info.Private || cfg.Type == flow.SigninType || cfg.Type == googleType { // signin and google have their own pages
 			continue
 		}
 		out = append(out, name)
@@ -212,7 +211,7 @@ func listenerSettings(info flow.Info, derived bool) []flow.Setting {
 
 func infosByType() map[string]flow.Info {
 	out := map[string]flow.Info{}
-	for _, i := range listener.Infos(false) {
+	for _, i := range layer.Infos(false) {
 		out[i.Type] = i
 	}
 	return out
@@ -272,7 +271,7 @@ func reopenStored(ctx context.Context, reg *runtime.Registry, tokenKey []byte, l
 		if _, ok := reg.Routing.Listeners[name]; !ok {
 			continue
 		}
-		if err := reg.Reopen(ctx, name, s, nil); err != nil {
+		if err := reg.Reopen(ctx, name, s); err != nil {
 			log.Warn("a destination does not open with its stored settings; what flows to it is parked", "listener", name, "error", err)
 		}
 	}
@@ -329,7 +328,7 @@ func (a *App) syncSettingsFrom(ctx context.Context, memory bool) {
 	a.setActivated(values[activatedSettings])
 	a.setGoogleSearchValues(values[googleSearchSettings])
 	for name, cfg := range a.Reg.Routing.Listeners {
-		if _, ok := a.Reg.Listeners[name].(*listener.Switch); !ok {
+		if !a.Reg.Reopenable(name) {
 			continue
 		}
 		if sameSettings(a.Reg.Settings(name), withStored(cfg.Settings, values[name])) {

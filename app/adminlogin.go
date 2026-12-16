@@ -16,7 +16,6 @@ import (
 	"github.com/timeofmind/data-driven-framework-go/routing"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
 	"github.com/timeofmind/data-driven-framework-go/ux"
-	"github.com/timeofmind/data-driven-framework-listeners/mailservice"
 )
 
 // An admin's login link: each admin signs in at an address of their own,
@@ -265,7 +264,7 @@ const adminLinkClass = "FrameworkAdminLink"
 func mailListener(rt *routing.Routing) string {
 	var names []string
 	for name, cfg := range rt.Listeners {
-		if cfg.Type == "smtp" || cfg.Type == "mail" || cfg.Type == mailservice.Type {
+		if cfg.Type == "smtp" || cfg.Type == "mail" || cfg.Type == mailserviceType {
 			names = append(names, name)
 		}
 	}

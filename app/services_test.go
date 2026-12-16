@@ -612,7 +612,7 @@ func TestUnusedServices(t *testing.T) {
 	if v, _ := storedSettings(context.Background(), a.Reg, key, a.log); v["elasticsearch_2"]["private_network"] != "" {
 		t.Fatalf("an owner cannot store the operator's setting: %v", v["elasticsearch_2"])
 	}
-	if _, in := a.Reg.Listeners["elasticsearch"]; in {
+	if _, in := a.Reg.Listeners()["elasticsearch"]; in {
 		t.Fatal("an activated service is not part of the running app")
 	}
 	// Its keys, in advance: kept sealed, and the card says configured.

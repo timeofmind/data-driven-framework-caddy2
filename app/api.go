@@ -3,14 +3,14 @@ package app
 import (
 	"encoding/json"
 	"errors"
-	"github.com/timeofmind/data-driven-framework-go/changelog"
-	"github.com/timeofmind/data-driven-framework-go/layer/internal/listener"
 	"net/http"
 	"strconv"
 	"time"
 
 	"github.com/timeofmind/data-driven-framework-caddy2/app/recordsapi"
+	"github.com/timeofmind/data-driven-framework-go/changelog"
 	"github.com/timeofmind/data-driven-framework-go/generator"
+	"github.com/timeofmind/data-driven-framework-go/layer"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
 	"github.com/timeofmind/data-driven-framework-go/ux"
 )
@@ -63,7 +63,7 @@ func (a *App) apiRoute(rq *request, parts []string) error {
 		// settings each takes and which are secrets — for an admin settings
 		// page offering the services an admin may supply a key for. Public
 		// ones only; nothing here is a secret.
-		return writeJSON(rq, http.StatusOK, map[string]any{"data": listener.Infos(false)})
+		return writeJSON(rq, http.StatusOK, map[string]any{"data": layer.Infos(false)})
 	case len(parts) == 1 && parts[0] == "_look":
 		// The look vocabulary of this framework, as data: the styles each
 		// type of view takes, what an arrangement can hold. Nothing of the
@@ -177,8 +177,8 @@ func (a *App) stats() map[string]any {
 	}
 	out["parked"] = len(a.Reg.ParkedEntries())
 	ls := map[string]any{}
-	for name, l := range a.Reg.Listeners {
-		info := map[string]any{"caps": l.Caps()}
+	for name, st := range a.Reg.Listeners() {
+		info := map[string]any{"caps": st.Caps}
 		if a.Reg.Log != nil {
 			info["pending"] = a.Reg.Log.Pending(name)
 		}

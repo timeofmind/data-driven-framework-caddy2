@@ -29,8 +29,7 @@ import (
 	"github.com/timeofmind/data-driven-framework-go/changelog"
 	"github.com/timeofmind/data-driven-framework-go/expr"
 	"github.com/timeofmind/data-driven-framework-go/generator"
-	"github.com/timeofmind/data-driven-framework-go/layer/internal/listener"
-	_ "github.com/timeofmind/data-driven-framework-go/layer/internal/listener/sql"
+	"github.com/timeofmind/data-driven-framework-go/layer"
 	"github.com/timeofmind/data-driven-framework-go/model"
 	"github.com/timeofmind/data-driven-framework-go/routing"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
@@ -38,9 +37,10 @@ import (
 	"github.com/timeofmind/data-driven-framework-go/ux"
 	webux "github.com/timeofmind/data-driven-framework-go/web-ux"
 	_ "github.com/timeofmind/data-driven-framework-listeners/appbuilder"
-	"github.com/timeofmind/data-driven-framework-listeners/cloudflare"
+	_ "github.com/timeofmind/data-driven-framework-listeners/cloudflare"
 	_ "github.com/timeofmind/data-driven-framework-listeners/diskredundancy"
 	_ "github.com/timeofmind/data-driven-framework-listeners/elasticsearch"
+	_ "github.com/timeofmind/data-driven-framework-listeners/google"
 	_ "github.com/timeofmind/data-driven-framework-listeners/httpget"
 	_ "github.com/timeofmind/data-driven-framework-listeners/image"
 	_ "github.com/timeofmind/data-driven-framework-listeners/imagefetch"
@@ -100,7 +100,7 @@ type Config struct {
 	// write it challenged, and what it says there (X-SiteProtect, challenge).
 	BotDefenceHeader, BotDefenceValue string
 	// Staging marks the node a staging copy (staging): its listeners as
-	// listener.Staging says, no DNS kept, a banner on every page. The live
+	// layer.Staging says, no DNS kept, a banner on every page. The live
 	// site's address, the banner's link, or "on".
 	Staging string
 	// FramedBy are the origins whose pages may show the app in a frame
@@ -294,9 +294,9 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	if err := noFrameworkViews(pages); err != nil {
 		return nil, err
 	}
-	// A staging copy's listeners are opened as listener.Staging says (one app
+	// A staging copy's listeners are opened as layer.Staging says (one app
 	// per process).
-	listener.SetStaging(cfg.Staging != "")
+	layer.SetStaging(cfg.Staging != "")
 	reg, err := openRegistry(m, man, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("datadriven: database: %w", err)
@@ -310,11 +310,11 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	// and until then it is away, as it is when it stops answering later —
 	// saves are in memory and on this node's disk, and reads that need it say so.
 	var waiting []string
-	for name, l := range reg.Listeners {
-		if !l.Caps().Schema {
+	for name, st := range reg.Listeners() {
+		if !st.Caps.Schema {
 			continue
 		}
-		if err := prepareStore(ctx, reg, m, name, l, cfg.Logger); err != nil {
+		if err := prepareStore(ctx, reg, name, cfg.Logger); err != nil {
 			if !unreachable(err) {
 				reg.Close()
 				return nil, fmt.Errorf("datadriven: schema (%s): %w", name, err)
@@ -694,11 +694,11 @@ func stagingLink(staging string) string {
 // its reply is kept are the framework's (runtime/outlet.go): there is
 // nothing of the app's to attach to one.
 func (a *App) reopen(ctx context.Context, name string, settings map[string]string) error {
-	if err := a.Reg.Reopen(ctx, name, settings, nil); err != nil {
+	if err := a.Reg.Reopen(ctx, name, settings); err != nil {
 		return err
 	}
 	switch typ := a.Reg.Routing.Listeners[name].Type; {
-	case typ == cloudflare.Type:
+	case typ == cloudflareType:
 		a.kickDNS()
 	case isPaymentType(typ):
 		a.kickPayHooks()
@@ -739,8 +739,8 @@ func openRegistry(m *model.Model, man *Manifest, cfg Config) (*runtime.Registry,
 
 // prepareStore has a store make its tables and columns what the model and
 // the routing say it holds.
-func prepareStore(ctx context.Context, reg *runtime.Registry, m *model.Model, name string, l listener.Listener, log *slog.Logger) error {
-	res, err := l.Prepare(ctx, m, reg.PrepareOptions(name)) // the classes it holds, and of each the slots its route subscribes it to
+func prepareStore(ctx context.Context, reg *runtime.Registry, name string, log *slog.Logger) error {
+	res, err := reg.Prepare(ctx, name) // the classes it holds, and of each the slots its route subscribes it to
 	if err != nil {
 		return err
 	}
@@ -786,7 +786,7 @@ func awaitStores(ctx context.Context, reg *runtime.Registry, m *model.Model, nam
 		}
 		var still []string
 		for _, name := range left {
-			if err := prepareStore(ctx, reg, m, name, reg.Listeners[name], log); err != nil {
+			if err := prepareStore(ctx, reg, name, log); err != nil {
 				still = append(still, name)
 				continue
 			}

@@ -14,7 +14,6 @@ import (
 
 	"github.com/timeofmind/data-driven-framework-go/layer/flow"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
-	"github.com/timeofmind/data-driven-framework-listeners/cloudflare"
 )
 
 // DNS: the admin page of an app keeping its domain's DNS at Cloudflare. A
@@ -63,7 +62,7 @@ func dnsListenerNames(reg *runtime.Registry) []string {
 	for name, cfg := range reg.Routing.Listeners {
 		// and one the app routes its own records to, once the builder names the
 		// records the app needs there too (its domains' CNAMEs)
-		if cfg.Type == cloudflare.Type && (!used[name] || strings.TrimSpace(cfg.Settings["records"]) != "") {
+		if cfg.Type == cloudflareType && (!used[name] || strings.TrimSpace(cfg.Settings["records"]) != "") {
 			out = append(out, name)
 		}
 	}

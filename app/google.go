@@ -20,7 +20,6 @@ import (
 	"github.com/timeofmind/data-driven-framework-go/routing"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
 	webux "github.com/timeofmind/data-driven-framework-go/web-ux"
-	"github.com/timeofmind/data-driven-framework-listeners/endpoint"
 	"github.com/timeofmind/data-driven-framework-listeners/google"
 )
 
@@ -82,7 +81,7 @@ func googleRoute(rt *routing.Routing, cfg Config) {
 	if site := strings.TrimSpace(cfg.BaseURL); site != "" {
 		settings["site"] = site
 	}
-	rt.Listeners[name] = flow.Config{Name: name, Type: google.Type, Settings: settings}
+	rt.Listeners[name] = flow.Config{Name: name, Type: googleType, Settings: settings}
 }
 
 // googleListenerName is the routing's google listener: the one named google,
@@ -97,7 +96,7 @@ func googleListenerIn(rt *routing.Routing) string {
 	}
 	var names []string
 	for name, cfg := range rt.Listeners {
-		if cfg.Type == google.Type {
+		if cfg.Type == googleType {
 			if name == "google" {
 				return name
 			}
@@ -206,7 +205,7 @@ func (a *App) setGoogle(ctx context.Context, by int64, set map[string]string) er
 
 // googleWhy is why Google could not be asked, for an admin to read.
 func (a *App) googleWhy(err error) string {
-	if f := endpoint.FailureOf(err); f != nil && f.Cause == endpoint.Unauthorized {
+	if f := flow.FailureOf(err); f != nil && f.Cause == flow.Unauthorized {
 		return "Google no longer honours the connection, or none is made. Connect Google again; the tag keeps counting meanwhile."
 	}
 	return a.redactFor(a.googleName, err.Error())
@@ -943,7 +942,7 @@ func (a *App) googleVerify(ctx context.Context, by int64) googleSearch {
 	if err != nil {
 		return fail("Google could not be asked to verify the site", err)
 	}
-	if reason, declined := endpoint.IsDeclined(reply); declined {
+	if reason, declined := flow.IsDeclined(reply); declined {
 		st.State, st.Detail = "waiting", reason
 		return a.googleSearchSet(ctx, by, st)
 	}
