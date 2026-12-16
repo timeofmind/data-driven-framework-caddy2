@@ -55,7 +55,7 @@ type protectPage struct {
 func (a *App) writeEndpoints() []protectRow {
 	var out []protectRow
 	if a.auth != nil {
-		if a.man.signupEnabled() {
+		if a.man.SignupEnabled() {
 			out = append(out, protectRow{Path: "/signup", Label: "Sign-up", What: "a proof on every sign-up"})
 		}
 		out = append(out, protectRow{Path: "/login", Label: "Sign-in", What: "a proof on every sign-in"})

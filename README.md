@@ -159,12 +159,16 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
   `FrameworkServiceSetting`; pages read them as `shop.ships`, `shop.currency`,
   `shop.country`. An app's own page at that path keeps it; the server's is then at
   `/admin/_checkout`.
-- **The framework's orders** (`shop`): an app whose model has a `sold:` class gets the
-  commerce classes (`shop.Load`), the cart, order, orders and admin order pages for the
-  paths it doesn't have pages at (`shop.LoadSite`), and `ShopPayment` routed to each
-  payment listener its routing names (`shop.Route`: started while `new`,
-  captured once `approved`, refunded on `refund`, asked about while it waits on its payer),
-  each message naming the provider the payment is for.
+- **The framework's orders**: the framework's `commerce` package, which the server takes
+  with the app as every program does (`host.Load`): an app whose model names one of its
+  classes (a class that `is_a: ShopItem`) gets the order classes, the cart, order, orders
+  and admin order pages it doesn't have pages for, and `ShopPayment` routed to its
+  payment listener, named by role (started while `new`, captured once `approved`,
+  refunded on `refund`, asked about while it waits on its payer), each message naming
+  the provider the payment is for.
+- **The host**: what is not a feature — `app.yaml`, the app's loading, the node's start
+  (stores, change log, cluster, timers) and sessions — is the framework's (`host`,
+  `runtime` sessions); the server calls it (the framework's docs/app-features-as-yaml.md).
 - **The payment step** (`pay.go`): the server takes no payment itself. A form creating a
   record whose route flows to the payment listener offers one way to pay per processor
   its owner ticked, with the offline ways the store turned on

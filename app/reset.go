@@ -235,7 +235,7 @@ func (a *App) resetClassOK() error {
 			return fmt.Errorf("password_reset: expires: %w", err)
 		}
 	}
-	if _, err := a.man.guestKeepFor(); err != nil {
+	if _, err := a.man.GuestKeepFor(); err != nil {
 		return err
 	}
 	return nil

@@ -36,7 +36,7 @@ func (a *App) apiRoute(rq *request, parts []string) error {
 	if unsafe && !a.checkCSRF(rq, rq.r.Header.Get("X-CSRF-Token")) {
 		return errStatus(http.StatusForbidden, "missing or invalid X-CSRF-Token header")
 	}
-	if unsafe && rq.p != nil && rq.p.Guest && a.rateLimited(rq, "guest-write", a.man.guestWritesPerHour(), time.Hour) {
+	if unsafe && rq.p != nil && rq.p.Guest && a.rateLimited(rq, "guest-write", a.man.GuestWritesPerHour(), time.Hour) {
 		return errStatus(http.StatusTooManyRequests, "too many changes from your network; try again later")
 	}
 	// A read that names the newest version the client has seen (_seen, as a

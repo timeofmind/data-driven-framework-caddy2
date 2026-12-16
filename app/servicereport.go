@@ -7,11 +7,12 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/timeofmind/data-driven-framework-go/host"
 	"github.com/timeofmind/data-driven-framework-go/layer/flow"
 	"github.com/timeofmind/data-driven-framework-go/model"
 	"github.com/timeofmind/data-driven-framework-go/routing"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
-	"github.com/timeofmind/data-driven-framework-go/shop"
+	"github.com/timeofmind/data-driven-framework-go/schema"
 )
 
 // ServiceReport is one of an app's services as its Service Configuration page
@@ -46,34 +47,22 @@ type ServiceReport struct {
 // page keeps what admins give; "" takes it from the environment variable the
 // routing names for it.
 func Services(ctx context.Context, dir, dsn string) ([]ServiceReport, error) {
-	man, err := LoadManifest(dir)
+	man, err := host.LoadManifest(dir)
 	if err != nil {
 		return nil, err
 	}
-	files, err := man.ModelFiles()
+	m, taken, err := man.LoadModel(schema.String(frameworkModel)) // the model alone: no page's index
 	if err != nil {
 		return nil, err
 	}
-	used, err := man.Uses.Model()
-	if err != nil {
-		return nil, fmt.Errorf("app.yaml: %w", err)
-	}
-	m, err := shop.Load(append(used, frameworkSources(files)...)...)
+	rt, err := man.LoadRouting(taken, false)
 	if err != nil {
 		return nil, err
 	}
-	rfiles := man.RoutingFiles()
-	if len(rfiles) == 0 {
+	if rt == nil {
 		return []ServiceReport{}, nil // the one database the server gives: no services
 	}
-	rt, err := routing.LoadUnresolved(rfiles...)
-	if err != nil {
-		return nil, err
-	}
-	// the listeners and routes the server adds, as a node has them (openRegistry)
-	if err := shop.Route(rt, m); err != nil {
-		return nil, err
-	}
+	// the listeners and routes the server adds, as a node has them (serverRouting)
 	if err := adminLinkRoute(rt, man.Name); err != nil {
 		return nil, err
 	}

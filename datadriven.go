@@ -28,6 +28,7 @@ import (
 
 	"github.com/timeofmind/data-driven-framework-caddy2/app"
 	"github.com/timeofmind/data-driven-framework-go/cluster"
+	"github.com/timeofmind/data-driven-framework-go/host"
 )
 
 func init() {
@@ -104,8 +105,8 @@ type Handler struct {
 	// text in one document, for a tool that draws them itself.
 	UML       string `json:"uml,omitempty"`
 	UMLAdmins bool   `json:"uml_admins,omitempty"`
-	// Cluster joins this node to the others (see app.ClusterConfig).
-	Cluster *app.ClusterConfig `json:"cluster,omitempty"`
+	// Cluster joins this node to the others (see host.ClusterConfig).
+	Cluster *host.ClusterConfig `json:"cluster,omitempty"`
 
 	app *app.App
 }
@@ -297,7 +298,7 @@ func (h *Handler) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {
 				}
 			}
 		case "cluster":
-			c := &app.ClusterConfig{}
+			c := &host.ClusterConfig{}
 			for nesting := d.Nesting(); d.NextBlock(nesting); {
 				switch d.Val() {
 				case "self":

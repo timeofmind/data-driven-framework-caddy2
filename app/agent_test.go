@@ -63,7 +63,7 @@ routes:
 	os.WriteFile(filepath.Join(dir, "llm", "support.yaml"), []byte("system: \"You are the club's desk.\"\nprompt: \"<question>{{.record.question}}</question>\"\n"), 0o644)
 	os.WriteFile(filepath.Join(dir, "pages", "_support.yaml"), []byte(`
 shared: true
-place: support
+place: overlay
 interface_views:
   - {component: thread, name: conversation, data: {class: Question, where: "member_id == viewer.id"}, slots: {text: question, reply: response}, when: "viewer != null"}
   - {type: form, name: ask, creates: Question, fields: [question]}
@@ -81,21 +81,11 @@ interface_views:
 		}
 		return body
 	}
-	// its language model is set up in the routing file, so (never chosen) it is on
-	if !strings.Contains(home(), "data-support") {
-		t.Error("never chosen, the model set up: the window shows")
-	}
-	a.setAgentValues(map[string]string{"enabled": "off"})
-	if strings.Contains(home(), "data-support") || strings.Contains(home(), `name="question"`) {
-		t.Error("off: the window and its views are drawn nowhere")
-	}
-	a.setAgentValues(map[string]string{"enabled": "on", "pages": "nowhere-else"})
-	if strings.Contains(home(), "data-support") {
-		t.Error("on, but not on this page")
-	}
-	a.setAgentValues(map[string]string{"enabled": "on", "pages": "walks,calendar"})
-	if !strings.Contains(home(), "data-support") {
-		t.Error("on, and on this page")
+	// The window is the page files' (place: overlay). Whether the agent is on,
+	// and on which pages, is to be the agent package's to say in its pages
+	// (docs/app-features-as-yaml.md, H4): the server no longer hides it.
+	if !strings.Contains(home(), `id="dd-overlay"`) {
+		t.Error("the window over the page is drawn")
 	}
 	// what it may read: only what a visitor not signed in could
 	offered := strings.Join(a.agentClassNames(), ",")

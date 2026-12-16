@@ -13,10 +13,11 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/timeofmind/data-driven-framework-go/host"
 	"github.com/timeofmind/data-driven-framework-go/model"
 	"github.com/timeofmind/data-driven-framework-go/routing"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
-	"github.com/timeofmind/data-driven-framework-go/shop"
+	"github.com/timeofmind/data-driven-framework-go/schema"
 	webux "github.com/timeofmind/data-driven-framework-go/web-ux"
 )
 
@@ -644,19 +645,11 @@ type SpecReport struct {
 // whose one database is the server's to configure; such an app given no dsn
 // is reported from its file alone.
 func Specification(ctx context.Context, dir, driver, dsn string) (*SpecReport, error) {
-	man, err := LoadManifest(dir)
+	man, err := host.LoadManifest(dir)
 	if err != nil {
 		return nil, err
 	}
-	files, err := man.ModelFiles()
-	if err != nil {
-		return nil, err
-	}
-	used, err := man.Uses.Model()
-	if err != nil {
-		return nil, fmt.Errorf("app.yaml: %w", err)
-	}
-	m, err := shop.Load(append(used, frameworkSources(files)...)...)
+	m, _, err := man.LoadModel(schema.String(frameworkModel))
 	if err != nil {
 		return nil, err
 	}

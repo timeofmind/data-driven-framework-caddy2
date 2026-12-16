@@ -42,7 +42,7 @@ func agentPages(site *ux.Site) []*ux.Page {
 			continue
 		}
 		for _, v := range p.Views {
-			if v.Place() == ux.PlaceSupport { // the support window's, by where the page file places it
+			if v.Place() == ux.PlaceOverlay { // the window over the page, by where the page file places it
 				out = append(out, p)
 				break
 			}
@@ -90,27 +90,6 @@ func (a *App) agentEnabled() bool {
 	}
 	for _, n := range a.agentListeners() {
 		if a.Reg.Unconfigured(n) == nil {
-			return true
-		}
-	}
-	return false
-}
-
-// agentOn is the framework's switch (webux.Options.SupportOn): the support
-// window is shown on the page.
-func (a *App) agentOn(page string) bool {
-	if a.agentPath == "" { // no agent page: the page files alone decide
-		return true
-	}
-	if !a.agentEnabled() {
-		return false
-	}
-	chosen := strings.TrimSpace(a.agentValues()["pages"])
-	if chosen == "" {
-		return true
-	}
-	for _, p := range strings.Split(chosen, ",") {
-		if p == page {
 			return true
 		}
 	}

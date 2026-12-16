@@ -12,7 +12,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
-	"database/sql/driver"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -26,14 +25,13 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/timeofmind/data-driven-framework-go/changelog"
 	"github.com/timeofmind/data-driven-framework-go/expr"
 	"github.com/timeofmind/data-driven-framework-go/generator"
-	"github.com/timeofmind/data-driven-framework-go/layer"
+	"github.com/timeofmind/data-driven-framework-go/host"
 	"github.com/timeofmind/data-driven-framework-go/model"
 	"github.com/timeofmind/data-driven-framework-go/routing"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
-	"github.com/timeofmind/data-driven-framework-go/shop"
+	"github.com/timeofmind/data-driven-framework-go/schema"
 	"github.com/timeofmind/data-driven-framework-go/ux"
 	webux "github.com/timeofmind/data-driven-framework-go/web-ux"
 	_ "github.com/timeofmind/data-driven-framework-listeners/appbuilder"
@@ -119,7 +117,7 @@ type Config struct {
 	UMLPath   string
 	UMLAdmins bool
 	// Cluster, when set, joins this node to the others (needs LogDir).
-	Cluster *ClusterConfig
+	Cluster *host.ClusterConfig
 
 	// MediaURL and MediaToken reach the hosting's media library (dd-media)
 	// for the admin Media page: the node's DD_MEDIA_URL and DD_MEDIA_TOKEN
@@ -153,7 +151,7 @@ type App struct {
 	// memberPictures counts the pictures members add to formatted text (media.go).
 	memberPictures pictureQuota
 	cfg            Config
-	man            *Manifest
+	man            *host.Manifest
 	mediaLibrary   *expr.Expr      // the manifest's media_library rule, parsed
 	uploads        *runtime.Handle // the upload view's class, if any
 	Model          *model.Model
@@ -193,7 +191,7 @@ type App struct {
 	adminCacheAt  int64
 	loc           *time.Location
 	signer        *ux.Signer
-	cancel        context.CancelFunc
+	node          *host.Node
 	bg            context.Context // the app's lifetime, for what runs in the background
 	// liveMemo: what checking a change for the event streams cost, kept a
 	// moment, shared by every stream (live.go).
@@ -242,28 +240,6 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	if cfg.AppDir == "" {
 		return nil, errors.New("datadriven: app directory is required")
 	}
-	man, err := LoadManifest(cfg.AppDir)
-	if err != nil {
-		return nil, err
-	}
-	if man.Name == "" {
-		man.Name = "Data-driven app"
-	}
-	if man.Timezone == "" {
-		man.Timezone = "UTC"
-	}
-	loc, err := time.LoadLocation(man.Timezone)
-	if err != nil {
-		return nil, fmt.Errorf("app.yaml timezone: %w", err)
-	}
-	files, err := man.ModelFiles()
-	if err != nil {
-		return nil, err
-	}
-	pageFiles, err := man.PageFiles()
-	if err != nil {
-		return nil, err
-	}
 	cfg.BasePath = strings.TrimRight(cfg.BasePath, "/")
 	// Every app has its diagrams: where the server names no place for them, they
 	// are in the admin area, for admins alone (linked from Specification).
@@ -280,168 +256,50 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
-	// The commerce classes and pages (shop) join an app that sells something.
-	// the components the app uses come first: a class of the app's own by the same
-	// name replaces a component's
-	usedModel, err := man.Uses.Model()
-	if err != nil {
-		return nil, fmt.Errorf("app.yaml: %w", err)
-	}
-	m, err := shop.Load(append(usedModel, frameworkSources(files)...)...)
+	// The app with the framework's packages it takes, and the classes the
+	// server still keeps of its own.
+	loaded, err := host.Load(cfg.AppDir, schema.String(frameworkModel))
 	if err != nil {
 		return nil, err
 	}
-	pages, err := shop.LoadSiteWith(m, man.Uses.Pages, pageFiles...)
-	if err != nil {
-		return nil, err
-	}
+	man, m, pages, loc := loaded.Manifest, loaded.Model, loaded.Pages, loaded.Location
 	if err := noFrameworkViews(pages); err != nil {
 		return nil, err
 	}
-	// A staging copy's listeners are opened as layer.Staging says (one app
-	// per process).
-	layer.SetStaging(cfg.Staging != "")
-	reg, err := openRegistry(m, man, cfg)
+	rt, err := serverRouting(loaded, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("datadriven: database: %w", err)
 	}
-	reg.SetLocation(loc) // "today" in the model's rules, and every stamp
-	// What a destination's messages are made from is the framework's: the
-	// app's directory (its templates) and its public address (.base_url).
-	reg.Dir, reg.BaseURL = cfg.AppDir, cfg.BaseURL
-	// A node starts whether or not its database can be reached: the tables
-	// of a store that does not answer are checked when it does (awaitStores),
-	// and until then it is away, as it is when it stops answering later —
-	// saves are in memory and on this node's disk, and reads that need it say so.
-	var waiting []string
-	for name, st := range reg.Listeners() {
-		if !st.Caps.Schema {
-			continue
-		}
-		if err := prepareStore(ctx, reg, name, cfg.Logger); err != nil {
-			if !unreachable(err) {
-				reg.Close()
-				return nil, fmt.Errorf("datadriven: schema (%s): %w", name, err)
-			}
-			cfg.Logger.Warn("a store cannot be reached as this node starts; it starts without it, and the store's tables are checked when it answers", "listener", name, "error", err)
-			reg.AwaitStore(name)
-			waiting = append(waiting, name)
-		}
+	node, err := host.OpenNode(ctx, loaded, rt, host.NodeOptions{Driver: cfg.Driver, DSN: cfg.DSN, Staging: cfg.Staging != "", BaseURL: cfg.BaseURL,
+		NoView: cfg.NoView, NoTimers: cfg.NoTimers, LogDir: cfg.LogDir, LogMemory: cfg.LogMemory, LogDisk: cfg.LogDisk, Cluster: cfg.Cluster, Logger: cfg.Logger})
+	if err != nil {
+		return nil, err
 	}
-	for _, slot := range reg.Unheld() {
-		cfg.Logger.Info("a slot no store is subscribed to: it is kept in memory only, and is empty once its record is read again from its source", "slot", slot)
-	}
-	if len(waiting) == 0 {
-		if added, err := reg.EnsureVersions(ctx); err != nil {
-			reg.Close()
-			return nil, fmt.Errorf("datadriven: versions: %w", err)
-		} else if len(added) > 0 {
-			cfg.Logger.Info("added record versions", "tables", added)
-		}
-	}
-	// The settings admins stored on the Service Configuration page: the
-	// destinations that have some are opened again with them.
+	reg := node.Reg
 	reopenStored(ctx, reg, cfg.TokenKey, cfg.Logger)
-	if !cfg.NoView {
-		reg.EnableView()
+	if err := node.Start(ctx); err != nil {
+		node.Close()
+		return nil, err
 	}
-	bg, cancel := context.WithCancel(context.Background())
-	if len(waiting) > 0 {
-		go awaitStores(bg, reg, m, waiting, cfg.Logger)
-	}
-	if cfg.LogDir != "" {
-		disk := cfg.LogDisk
-		if disk <= 0 {
-			disk = 1 << 30
-		}
-		lg, err := changelog.Open(cfg.LogDir, changelog.Options{ModelHash: m.Hash(), NoSync: true, HeldBytes: cfg.LogMemory, AlertBytes: disk / 4, HardBytes: disk,
-			Alert: func(size int64) { cfg.Logger.Error("the change log is large: a destination is behind", "bytes", size) }})
-		if err != nil {
-			cancel()
-			reg.Close()
-			return nil, fmt.Errorf("datadriven: change log: %w", err)
-		}
-		reg.UseLog(bg, lg, runtime.LogOptions{Logger: cfg.Logger})
-	}
-	if cfg.Cluster != nil {
-		if cfg.LogDir == "" {
-			cancel()
-			reg.Close()
-			return nil, errors.New("datadriven: a cluster needs change_log")
-		}
-		if err := joinCluster(bg, reg, cfg); err != nil {
-			cancel()
-			reg.Close()
-			return nil, err
-		}
-	}
-	// The model's timed triggers (a clock running out): fired by the
-	// cluster's leader, or by the only node, after the log has been replayed.
-	if !cfg.NoTimers {
-		reg.StartTimers(bg, cfg.Logger)
-	}
-	// What the framework derives and keeps (docs/searches-at-scale.md):
-	// kept values new to the data, and the view indexes of the pages' lists
-	// not built yet — in the background; lists read through the join
-	// classes until their index is ready.
-	settle := func() error {
-		start := time.Now()
-		if err := reg.SettleDerived(bg); err != nil {
-			return err
-		}
-		if n := len(m.ViewIndexes()); n > 0 {
-			cfg.Logger.Info("view indexes ready", "count", n, "took_ms", time.Since(start).Milliseconds())
-		}
-		return nil
-	}
-	if reg.HasDerived() {
-		if reg.Dialect != nil && reg.Dialect.Name() == "sqlite" {
-			// one writer at a time: before anything else writes
-			if err := settle(); err != nil {
-				cfg.Logger.Error("view indexes and kept values: not settled; lists read through their join classes", "error", err)
-			}
-		} else {
-			// In a rolling upgrade the first node restarted can't settle while the
-			// others still run a version without the new view index (they refuse
-			// its rows): it tries again until they have caught up.
-			go settleUntilDone(bg, settle, cfg.Logger, settleRetryFirst, settleRetryMax)
-		}
-	}
+	bg, cancel := node.Background(), func() { node.Close() }
 	key := cfg.TokenKey
 	if len(key) == 0 {
 		key = []byte(randomToken())
 	}
 	a := &App{cfg: cfg, man: man, Model: m, Reg: reg, Pages: pages, bySlug: map[string]*runtime.Handle{},
-		limiter: newLimiter(), log: cfg.Logger, admins: map[string]bool{}, loc: loc, cancel: cancel, bg: bg}
+		limiter: newLimiter(), log: cfg.Logger, admins: map[string]bool{}, loc: loc, node: node, bg: bg}
 	for _, ad := range cfg.Admins {
 		if ad = strings.ToLower(strings.TrimSpace(ad)); ad != "" {
 			a.admins[ad] = true
 		}
 	}
 	a.signer = ux.NewSigner(key)
-	// Every routed class's template must load now, not at the first delivery.
-	if reg.Routing != nil {
-		if err := reg.CheckTemplates(ctx); err != nil {
-			cancel()
-			reg.Close()
-			return nil, err
-		}
-		// What the routing has the framework ask the services (a route's
-		// every, the routing's asks): on the leader alone.
-		reg.StartAsks(bg)
-		// A listener whose routing says start: records is sent what was
-		// made before it was there (a search index added to an app with
-		// data): once, by the leader, noted in the database.
-		reg.StartFeeds(bg)
-	}
 	if p, _ := pages.Match(servicesPath); p != nil {
 		cancel()
-		reg.Close()
 		return nil, fmt.Errorf("%s: the path %s is the server's own (Service Configuration)", p.File, servicesPath)
 	}
 	if p, _ := pages.Match(mediaPath); p != nil {
 		cancel()
-		reg.Close()
 		return nil, fmt.Errorf("%s: the path %s is the server's own (Media)", p.File, mediaPath)
 	}
 	adminsAt := adminsPath
@@ -555,7 +413,6 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	adminSections, err := loadAdminSections(cfg.AppDir, pages, adminsAt, specAt, signinAt, protectAt, dnsAt, checkoutAt, agentAt, lookAt, dataAt, statsAt, waitingAt, logsAt, googleAt)
 	if err != nil {
 		cancel()
-		reg.Close()
 		return nil, err
 	}
 	a.sections, a.adminsPath, a.signinPath, a.protectPath, a.dnsPath = adminSections, adminsAt, signinAt, protectAt, dnsAt
@@ -579,7 +436,6 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	}
 	fail := func(err error) (*App, error) {
 		cancel()
-		reg.Close()
 		return nil, err
 	}
 	if err := a.resetClassOK(); err != nil {
@@ -615,12 +471,12 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	}
 	a.site, err = webux.New(webux.Options{
 		Engine: a.engine, Name: man.Name, Tagline: man.Tagline, Nav: man.Nav, ThemeDir: man.ThemeDir(), MobileDir: man.MobileDir(), Layout: man.Layout,
-		Signup: a.auth != nil && man.signupEnabled(), Reset: a.resetEnabled(), Log: cfg.Logger,
+		Signup: a.auth != nil && man.SignupEnabled(), Reset: a.resetEnabled(), Log: cfg.Logger,
 		Upload: a.uploadView, UploadInfo: a.uploadInfo, AdminSections: adminNav(adminSections, specAt, dataAt, statsAt, waitingAt, logsAt, googleAt), AdminNotices: a.adminNotices, AdminSectionShown: a.adminSectionShown,
-		SupportOn:    a.agentOn,
-		Look:         a.lookOverlay,
-		Analytics:    a.analyticsFor,
-		Meta:         a.headMeta,
+		Look:      a.lookOverlay,
+		Analytics: a.analyticsFor,
+		Meta:      a.headMeta,
+		Principal: a.principal, SessionTTL: cfg.SessionTTL, SecureCookies: cfg.SecureCookies,
 		SolverScript: cfg.BotDefence, ChallengeHeader: challengeHeader, ChallengeValue: challengeValue,
 		Templates: serverTemplates(),
 		Routes:    webux.Routes{Spec: specAt},
@@ -721,115 +577,24 @@ func (a *App) reopen(ctx context.Context, name string, settings map[string]strin
 	return nil
 }
 
-// openRegistry binds the model to the app's routing files, or, without any,
-// to the one database the server configures.
-func openRegistry(m *model.Model, man *Manifest, cfg Config) (*runtime.Registry, error) {
-	files := man.RoutingFiles()
-	if len(files) == 0 {
-		return runtime.Open(m, cfg.Driver, cfg.DSN)
+// serverRouting is the app's routing as the server lays it: the app's and
+// its packages', with the routes the server still adds of its own until
+// each is a package's; nil for an app with no routing files.
+func serverRouting(app *host.App, cfg Config) (*routing.Routing, error) {
+	rt, err := app.Routing(true)
+	if err != nil || rt == nil {
+		return rt, err
 	}
-	rt, err := routing.Load(files...)
-	if err != nil {
-		return nil, err
-	}
-	if err := shop.Route(rt, m); err != nil { // an app's ShopPayment goes to its payment listener
-		return nil, err
-	}
-	if err := adminLinkRoute(rt, man.Name); err != nil { // an admin's sign-in link goes to its mail listener
+	if err := adminLinkRoute(rt, app.Manifest.Name); err != nil { // an admin's sign-in link goes to its mail listener
 		return nil, err
 	}
 	imageFetchRoute(rt)  // the Media page's pictures from an address are fetched by a listener
 	googleRoute(rt, cfg) // a live app's Stats → Google asks a listener, there to be set up from the page
-	// A destination the routing names without all its settings (a bucket
-	// without its keys) is not a failed start: it waits, parking what flows
-	// to it, for an admin to configure it on the Service Configuration page
-	// — or for the settings stored there already (reopenStored).
-	return runtime.OpenRoutedWith(m, rt, runtime.OpenOptions{Unconfigured: true, Logger: cfg.Logger, Dir: cfg.AppDir})
-}
-
-// prepareStore has a store make its tables and columns what the model and
-// the routing say it holds.
-func prepareStore(ctx context.Context, reg *runtime.Registry, name string, log *slog.Logger) error {
-	res, err := reg.Prepare(ctx, name) // the classes it holds, and of each the slots its route subscribes it to
-	if err != nil {
-		return err
-	}
-	for _, t := range res.Created {
-		log.Info("created table", "listener", name, "table", t)
-	}
-	for _, c := range res.Added {
-		log.Info("added column", "listener", name, "column", c)
-	}
-	for _, p := range res.Pending {
-		log.Warn("schema difference needs a manual migration", "listener", name, "detail", p)
-	}
-	return nil
-}
-
-// unreachable reports whether an error is of a store that does not answer
-// (not there, not listening, too slow), as against one that answers and
-// refuses: the first is waited for, the second is a mistake to be told of.
-func unreachable(err error) bool {
-	var ne net.Error
-	if errors.As(err, &ne) || errors.Is(err, driver.ErrBadConn) || errors.Is(err, context.DeadlineExceeded) {
-		return true
-	}
-	msg := strings.ToLower(err.Error())
-	for _, part := range []string{"connection refused", "no such host", "i/o timeout", "invalid connection", "connection reset", "broken pipe", "no route to host", "network is unreachable", "unexpected eof", "bad connection", "no such file or directory"} {
-		if strings.Contains(msg, part) {
-			return true
-		}
-	}
-	return false
-}
-
-// awaitStores checks, when each answers, the tables of the stores that
-// could not be reached as the node started, and then has them handed what
-// has waited for them.
-func awaitStores(ctx context.Context, reg *runtime.Registry, m *model.Model, names []string, log *slog.Logger) {
-	left := append([]string(nil), names...)
-	for len(left) > 0 {
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(2 * time.Second):
-		}
-		var still []string
-		for _, name := range left {
-			if err := prepareStore(ctx, reg, name, log); err != nil {
-				still = append(still, name)
-				continue
-			}
-			log.Info("a store that could not be reached as this node started answers; its tables are checked", "listener", name)
-		}
-		if len(still) == 0 {
-			// every store is there: the versions the source keeps, then they are handed what waits
-			if added, err := reg.EnsureVersions(ctx); err != nil {
-				still = names
-			} else {
-				if len(added) > 0 {
-					log.Info("added record versions", "tables", added)
-				}
-				for _, name := range names {
-					reg.StoreReady(name)
-				}
-			}
-		}
-		left = still
-	}
+	return rt, nil
 }
 
 // Close stops the delivery loops and releases the listeners and the log.
-func (a *App) Close() error {
-	a.cancel()
-	err := a.Reg.Close()
-	if a.Reg.Log != nil {
-		if lerr := a.Reg.Log.Close(); lerr != nil && err == nil {
-			err = lerr
-		}
-	}
-	return err
-}
+func (a *App) Close() error { return a.node.Close() }
 
 // ServeHTTP serves the app, answering 404 for paths it does not own.
 func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -947,7 +712,7 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 		a.wrap(rq, a.specAdmin)
 	case path == a.signinPath && a.auth != nil:
 		a.wrap(rq, a.signinAdmin)
-	case path == "/signup" && a.auth != nil && (a.man.signupEnabled() || a.adminSignup(rq) != ""):
+	case path == "/signup" && a.auth != nil && (a.man.SignupEnabled() || a.adminSignup(rq) != ""):
 		a.wrap(rq, a.signup)
 	case path == "/login" && a.auth != nil:
 		a.wrap(rq, a.login)
@@ -1100,7 +865,7 @@ func (a *App) wrap(rq *request, fn func(*request) error) {
 		a.renderError(rq, errStatus(http.StatusForbidden, "Your form expired. Go back, reload the page and try again."))
 		return
 	}
-	if rq.r.Method == http.MethodPost && rq.p != nil && rq.p.Guest && a.rateLimited(rq, "guest-write", a.man.guestWritesPerHour(), time.Hour) {
+	if rq.r.Method == http.MethodPost && rq.p != nil && rq.p.Guest && a.rateLimited(rq, "guest-write", a.man.GuestWritesPerHour(), time.Hour) {
 		a.renderError(rq, errStatus(http.StatusTooManyRequests, "Too many changes from your network. Please try again later."))
 		return
 	}
@@ -1163,10 +928,11 @@ func randomToken() string {
 // token too — at a sign-in or sign-up, where the privilege changes; not when a
 // visitor becomes a guest, so a client's token stays good across that write.
 func (a *App) startSession(rq *request, principalID int64, rotate bool) error {
-	tok, err := a.newSession(rq.ctx(), principalID)
+	tok, err := a.Reg.StartSession(rq.ctx(), principalID, a.cfg.SessionTTL)
 	if err != nil {
 		return err
 	}
+	a.sweepGuests(rq.ctx(), principalID) // a few idle guests go, as expired sessions do
 	http.SetCookie(rq.w, a.cookie(&http.Cookie{Name: sessionCookie, Value: tok, Path: a.cookiePath(), HttpOnly: true,
 		Secure: a.cfg.SecureCookies, SameSite: http.SameSiteLaxMode, MaxAge: int(a.cfg.SessionTTL.Seconds())}))
 	if rotate {
@@ -1178,8 +944,10 @@ func (a *App) startSession(rq *request, principalID int64, rotate bool) error {
 }
 
 func (a *App) endSession(rq *request) {
-	if c, err := rq.r.Cookie(sessionCookie); err == nil {
-		a.dropSessions(rq.ctx(), runtime.Eq("token_hash", tokenHash(c.Value)))
+	for _, c := range rq.r.Cookies() { // each the browser holds (resolveSession)
+		if c.Name == sessionCookie {
+			a.Reg.EndSession(rq.ctx(), c.Value)
+		}
 	}
 	a.clearSession(rq.w)
 	rq.p = nil
@@ -1192,38 +960,14 @@ func (a *App) clearSession(w http.ResponseWriter) {
 }
 
 func (a *App) endAllSessions(ctx context.Context, principalID int64) {
-	a.dropSessions(ctx, runtime.Eq("principal_id", principalID))
+	a.Reg.EndSessions(ctx, principalID)
 }
 
 func (a *App) resolveSession(rq *request) {
 	if a.auth == nil || rq.p != nil {
 		return
 	}
-	// A browser may hold the cookie twice — one from before the app was shown
-	// in a frame (unpartitioned), one since (Partitioned): they are two cookies
-	// of one name, both sent, the older often first. The session is the first
-	// of them that names one, never simply the first sent: a stale cookie in
-	// front would otherwise sign nobody in, whatever the browser was just given.
-	var s *runtime.Record
-	hash, ok := "", false
-	for _, c := range rq.r.Cookies() {
-		if c.Name != sessionCookie || len(c.Value) != 64 {
-			continue
-		}
-		hash = tokenHash(c.Value)
-		if s, ok = a.sessionFor(rq.ctx(), hash); ok {
-			break
-		}
-	}
-	if !ok {
-		return
-	}
-	rec, err := a.auth.Load(rq.ctx(), s.Int("principal_id"))
-	if err != nil {
-		return
-	}
-	rq.p = a.principal(rec)
-	rq.session = hash
+	rq.p, rq.session = a.site.Session(rq.r) // the framework's sessions; who they make an admin is principal's
 }
 
 // principal is who an account's record makes its holder: an admin when the
@@ -1402,31 +1146,4 @@ func (a *App) cspAlone() string {
 		}
 	}
 	return "default-src 'self'; " + img + "; style-src 'self'; script-src 'self'; frame-src " + videoHosts + "; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
-}
-
-// How soon a settle that failed is tried again, doubling up to the most.
-var (
-	settleRetryFirst = 30 * time.Second
-	settleRetryMax   = 10 * time.Minute
-)
-
-// settleUntilDone runs try until it succeeds or ctx ends, waiting first, then
-// twice as long each time, up to most, between attempts.
-func settleUntilDone(ctx context.Context, try func() error, log *slog.Logger, first, most time.Duration) {
-	wait := first
-	for {
-		err := try()
-		if err == nil {
-			return
-		}
-		log.Error("view indexes and kept values: not settled; lists read through their join classes until they are", "error", err, "retry_in", wait.String())
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(wait):
-		}
-		if wait *= 2; wait > most {
-			wait = most
-		}
-	}
 }

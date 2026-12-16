@@ -30,14 +30,14 @@ func (a *App) newGuest(rq *request) (*runtime.Principal, error) {
 	if !a.guestsOffered() {
 		return nil, errStatus(http.StatusUnauthorized, "Please sign in first")
 	}
-	if a.rateLimited(rq, "guest", a.man.guestPerHour(), time.Hour) {
+	if a.rateLimited(rq, "guest", a.man.GuestPerHour(), time.Hour) {
 		return nil, errStatus(http.StatusTooManyRequests, "Too many new visitors from your network. Please try again later.")
 	}
 	au := a.auth.Class.Auth
 	rec := a.auth.New(nil)
 	rec.Values[au.Guest] = randomToken()
 	if au.Display != "" {
-		rec.Values[au.Display] = a.man.guestDisplay()
+		rec.Values[au.Display] = a.man.GuestDisplay()
 	}
 	if err := a.auth.Save(rq.ctx(), rec); err != nil {
 		return nil, err
@@ -82,7 +82,7 @@ func (a *App) adoptGuest(rq *request, guest *runtime.Principal, account int64) e
 // guest made just before the second turned is not swept by their own first
 // request, however short keep_for is).
 func (a *App) sweepGuests(ctx context.Context, except int64) {
-	keep, err := a.man.guestKeepFor()
+	keep, err := a.man.GuestKeepFor()
 	if err != nil || keep == 0 || !a.guestsOffered() {
 		return
 	}

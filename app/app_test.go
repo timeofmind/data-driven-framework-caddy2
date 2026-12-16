@@ -564,7 +564,7 @@ func TestUML(t *testing.T) {
 	}
 	code, body, hdr := b.get("/uml/class")
 	if code != http.StatusOK || !strings.Contains(body, "classDiagram") || !strings.Contains(hdr.Get("Content-Security-Policy"), "cdn.jsdelivr.net") ||
-		strings.Contains(body, "FrameworkSession") {
+		strings.Contains(body, "FrameworkFeed") || strings.Contains(body, "DdSession") {
 		t.Errorf("class diagram page: %d", code)
 	}
 	code, body, _ = b.get("/uml/index.json")

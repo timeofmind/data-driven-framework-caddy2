@@ -617,7 +617,7 @@ func (a *App) signinAccount(rq *request, p *signinProvider, claims *idClaims, em
 		}
 		return acc, false, nil // theirs once they give its password
 	case errors.Is(err, runtime.ErrNotFound):
-		if !a.man.signupEnabled() {
+		if !a.man.SignupEnabled() {
 			return nil, false, errStatus(http.StatusForbidden, "There is no account for "+email+" here, and this app does not take sign-ups.")
 		}
 		if a.rateLimited(rq, "signup", 5, time.Hour) {
