@@ -22,7 +22,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/timeofmind/data-driven-framework-go/expr"
@@ -193,9 +192,6 @@ type App struct {
 	signer        *ux.Signer
 	node          *host.Node
 	bg            context.Context // the app's lifetime, for what runs in the background
-	// liveMemo: what checking a change for the event streams cost, kept a
-	// moment, shared by every stream (live.go).
-	liveMemo liveMemo
 	// settingsMu: one pass at a time of opening destinations again with the
 	// stored settings (syncSettings).
 	settingsMu sync.Mutex
@@ -206,10 +202,8 @@ type App struct {
 	// dataPath is where the Data Manager is.
 	dataPath string
 	// statsPath is where Stats → Server is; logsPath where Logs is ("": the
-	// routing names no log store). liveConns: the pages that stay current
-	// through this node now (stats.go).
+	// routing names no log store).
 	statsPath, logsPath string
-	liveConns           atomic.Int64
 	// googlePath is where Stats → Google is ("": the routing names no google
 	// listener), googleName that listener, google what this node holds of
 	// Google's answers; privacyAt is the app's privacy page ("": none), which
@@ -519,7 +513,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	}
 	a.Reg.Compose = a.composeAgent
 	go a.watchSettings()
-	a.Reg.Connections = func() int { return int(a.liveConns.Load()) }
+	a.Reg.Connections = a.site.LiveConnections
 	go a.keepHours(a.bg) // each node keeps a summary of its own hours (stats.go)
 	go a.startGoogle(a.bg, 2*time.Minute)
 	if a.auth != nil {
@@ -616,8 +610,8 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 	if path == "" {
 		path = "/"
 	}
-	if path == healthPath {
-		a.health(w, r)
+	if path == host.HealthPath {
+		a.node.Health(w, r)
 		return true
 	}
 	if path == lookSheetPath {
@@ -747,7 +741,8 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 				if level > 0 && !rq.p.AdminAllowed(level) {
 					return errForbidden
 				}
-				return a.live(rq, path)
+				a.site.ServeLive(a.webRequest(rq), path)
+				return nil
 			})
 			return true
 		}
@@ -856,7 +851,9 @@ var (
 func (a *App) wrap(rq *request, fn func(*request) error) {
 	a.resolveSession(rq)
 	a.ensureCSRF(rq)
-	a.byBrowser(rq)
+	wr := a.webRequest(rq)
+	a.site.ByBrowser(wr) // what the browser's saves could not store, told; its saves known as its
+	rq.r = wr.R
 	if rq.r.Method == http.MethodPost && !a.fetchTokenOK(rq) && !a.checkCSRF(rq, rq.r.PostFormValue("_csrf")) {
 		if rq.r.PostFormValue("_json") == "1" {
 			writeJSON(rq, http.StatusForbidden, runtime.ErrorJSON(runtime.FailureForStatus(http.StatusForbidden, "Your page expired. Reload it and try again.", nil)))

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"github.com/timeofmind/data-driven-framework-go/host"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,7 +13,7 @@ import (
 func TestHealth(t *testing.T) {
 	a, srv := newServicesApp(t, servicesFixture(t, true), []byte("0123456789abcdef0123456789abcdef"))
 	_ = a
-	resp, err := http.Get(srv.URL + healthPath)
+	resp, err := http.Get(srv.URL + host.HealthPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,12 +25,12 @@ func TestHealth(t *testing.T) {
 		t.Errorf("health set cookies: %v", resp.Cookies())
 	}
 	rec := httptest.NewRecorder()
-	a.ServeHTTP(rec, httptest.NewRequest("POST", healthPath, nil))
+	a.ServeHTTP(rec, httptest.NewRequest("POST", host.HealthPath, nil))
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Errorf("a POST: %d", rec.Code)
 	}
 	rec = httptest.NewRecorder()
-	a.ServeHTTP(rec, httptest.NewRequest("GET", healthPath, nil))
+	a.ServeHTTP(rec, httptest.NewRequest("GET", host.HealthPath, nil))
 	if rec.Body.String() != "ok\n" {
 		t.Errorf("body %q", rec.Body.String())
 	}

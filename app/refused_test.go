@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"database/sql"
+	webux "github.com/timeofmind/data-driven-framework-go/web-ux"
 	"io"
 	"log/slog"
 	"net/http/httptest"
@@ -49,7 +50,7 @@ func TestRefusedChangeIsToldToItsBrowser(t *testing.T) {
 	told := func(b *browser) string {
 		u, _ := url.Parse(b.base)
 		for _, c := range b.c.Jar.Cookies(u) {
-			if c.Name == refusedCookie {
+			if c.Name == webux.RefusedCookie {
 				v, _ := url.QueryUnescape(c.Value)
 				return v
 			}
