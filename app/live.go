@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/timeofmind/data-driven-framework-go/layer/internal/listener"
+	"github.com/timeofmind/data-driven-framework-go/layer/flow"
 	"github.com/timeofmind/data-driven-framework-go/query"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
 	"github.com/timeofmind/data-driven-framework-go/ux"
@@ -134,7 +134,7 @@ func (a *App) live(rq *request, path string) error {
 // viewers"). Any other change is left for the view to be drawn again.
 func (a *App) placeEvent(ur *ux.Request, p *ux.Page, ev map[string]any, n runtime.Notice) {
 	v := p.View(fmt.Sprint(ev["view"]))
-	if v == nil || (v.Type != "calendar" && v.Type != "grid") || n.Kind != listener.Update {
+	if v == nil || (v.Type != "calendar" && v.Type != "grid") || n.Kind != flow.Update {
 		return
 	}
 	if pl, ok := a.engine.Placements(ur, p, v.Name, []runtime.Notice{n}); ok && len(pl) > 0 {
@@ -254,7 +254,7 @@ func (a *App) liveEvent(ctx context.Context, p *runtime.Principal, f *followed, 
 		return nil
 	}
 	pk := h.Class.PKSlot()
-	if n.Kind == listener.Delete {
+	if n.Kind == flow.Delete {
 		for _, c := range f.where {
 			if pk != nil && c.Field == pk.Name && c.Op == "=" && !sameID(c.Value, n.ID) {
 				return nil
@@ -290,7 +290,7 @@ func (a *App) liveEvent(ctx context.Context, p *runtime.Principal, f *followed, 
 		ev["fields"] = n.Values
 		return ev
 	}
-	if n.Kind == listener.Update {
+	if n.Kind == flow.Update {
 		touched := false
 		for _, fld := range f.Fields {
 			if _, ok := n.Values[fld]; ok {
@@ -319,7 +319,7 @@ func mayHaveLeft(where []query.Cond, n runtime.Notice) bool {
 		if c.Op == "insub" {
 			return true
 		}
-		if n.Kind == listener.Update {
+		if n.Kind == flow.Update {
 			if _, ok := n.Values[c.Field]; ok {
 				return true
 			}

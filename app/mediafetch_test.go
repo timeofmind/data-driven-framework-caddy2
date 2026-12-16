@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/timeofmind/data-driven-framework-go/layer/internal/listener"
+	"github.com/timeofmind/data-driven-framework-go/layer/flow"
 	"github.com/timeofmind/data-driven-framework-go/routing"
 	"github.com/timeofmind/data-driven-framework-go/ux"
 	"github.com/timeofmind/data-driven-framework-listeners/imagefetch"
@@ -116,7 +116,7 @@ func TestImageFetchRoute(t *testing.T) {
 	if cfg := rt.Listeners[imageFetchName]; cfg.Type != "imagefetch" || imageFetcher(rt) != imageFetchName {
 		t.Fatalf("listeners: %v", rt.Listeners)
 	}
-	own := &routing.Routing{Listeners: map[string]listener.Config{"pictures": {Name: "pictures", Type: "imagefetch"}, "db": {Name: "db", Type: "sqlite"}}}
+	own := &routing.Routing{Listeners: map[string]flow.Config{"pictures": {Name: "pictures", Type: "imagefetch"}, "db": {Name: "db", Type: "sqlite"}}}
 	imageFetchRoute(own)
 	if len(own.Listeners) != 2 || imageFetcher(own) != "pictures" {
 		t.Errorf("an app's own listener was added to: %v", own.Listeners)

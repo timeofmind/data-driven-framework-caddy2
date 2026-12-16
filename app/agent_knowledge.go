@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/timeofmind/data-driven-framework-go/layer/internal/listener"
+	"github.com/timeofmind/data-driven-framework-go/layer/flow"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
 )
 
@@ -171,7 +171,7 @@ func (a *App) agentKnowledge(ctx context.Context) string {
 // composeAgent is the registry's Compose: a question on its way to the
 // agent's language model is given the owner's guidance and the records the
 // owner let it read, after the app's own system text.
-func (a *App) composeAgent(ctx context.Context, name string, ch *listener.Change, fields map[string]any) {
+func (a *App) composeAgent(ctx context.Context, name string, ch *flow.Change, fields map[string]any) {
 	if a.agentPath == "" {
 		return
 	}

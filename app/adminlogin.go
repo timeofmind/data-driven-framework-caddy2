@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/timeofmind/data-driven-framework-go/expr"
-	"github.com/timeofmind/data-driven-framework-go/layer/internal/listener"
+	"github.com/timeofmind/data-driven-framework-go/layer/flow"
 	"github.com/timeofmind/data-driven-framework-go/routing"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
 	"github.com/timeofmind/data-driven-framework-go/ux"
@@ -227,7 +227,7 @@ func adminLinkRoute(rt *routing.Routing, app string) error {
 		return nil
 	}
 	app = strings.NewReplacer("{{", "", "}}", "").Replace(strings.Join(strings.Fields(app), " "))
-	d := routing.Destination{Listener: mail, When: "link != null", On: map[listener.Kind]bool{listener.Create: true},
+	d := routing.Destination{Listener: mail, When: "link != null", On: map[flow.Kind]bool{flow.Create: true},
 		Give: map[string]any{
 			"to":      "{{.record.login}}",
 			"subject": "Your admin sign-in link for " + app,

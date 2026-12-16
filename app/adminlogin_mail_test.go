@@ -3,7 +3,7 @@ package app
 import (
 	"testing"
 
-	"github.com/timeofmind/data-driven-framework-go/layer/internal/listener"
+	"github.com/timeofmind/data-driven-framework-go/layer/flow"
 	"github.com/timeofmind/data-driven-framework-go/routing"
 )
 
@@ -11,7 +11,7 @@ import (
 // routing sends mail: an SMTP server, or a mail service's API.
 func TestAdminLinkGoesByAMailService(t *testing.T) {
 	for _, typ := range []string{"smtp", "mail", "mailservice"} {
-		rt := &routing.Routing{Listeners: map[string]listener.Config{
+		rt := &routing.Routing{Listeners: map[string]flow.Config{
 			"db":     {Name: "db", Type: "sqlite"},
 			"news":   {Name: "news", Type: "maillist"},
 			"outbox": {Name: "outbox", Type: typ},
@@ -25,7 +25,7 @@ func TestAdminLinkGoesByAMailService(t *testing.T) {
 		}
 	}
 	// a mailing list is not a way to send a letter
-	rt := &routing.Routing{Listeners: map[string]listener.Config{"news": {Name: "news", Type: "maillist"}}}
+	rt := &routing.Routing{Listeners: map[string]flow.Config{"news": {Name: "news", Type: "maillist"}}}
 	if adminLinkRoute(rt, "x"); len(rt.Routes) != 0 {
 		t.Errorf("routes: %+v", rt.Routes)
 	}

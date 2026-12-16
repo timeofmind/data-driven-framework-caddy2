@@ -15,6 +15,7 @@ import (
 
 	"github.com/timeofmind/data-driven-framework-caddy2/app/recordsapi"
 	"github.com/timeofmind/data-driven-framework-go/generator"
+	"github.com/timeofmind/data-driven-framework-go/layer/flow"
 	"github.com/timeofmind/data-driven-framework-go/layer/internal/listener"
 	"github.com/timeofmind/data-driven-framework-go/model"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
@@ -57,7 +58,7 @@ type payProvider struct{ Name, Kind string }
 func (a *App) payProviders(name string) []payProvider {
 	settings := a.Reg.Settings(name)
 	var out []payProvider
-	for _, p := range listener.ProviderNames(settings["providers"]) {
+	for _, p := range flow.ProviderNames(settings["providers"]) {
 		kind := strings.TrimSpace(settings[p+"_type"])
 		if kind == "" {
 			kind = p
@@ -410,7 +411,7 @@ func (a *App) ensurePayHooks(ctx context.Context) bool {
 			case err != nil:
 				said[pv.Name] = "the processor refused the webhook: " + a.redactFor(name, err.Error())
 				a.log.Warn("a processor's webhook could not be set up", "listener", name, "provider", pv.Name, "error", said[pv.Name])
-				if !listener.IsPermanent(err) {
+				if !flow.IsPermanent(err) {
 					done = false
 				}
 			case replyText(reply["webhook"]) == "ok":

@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/timeofmind/data-driven-framework-go/layer/internal/listener"
+	"github.com/timeofmind/data-driven-framework-go/layer/flow"
 	"github.com/timeofmind/data-driven-framework-go/routing"
 	"github.com/timeofmind/data-driven-framework-listeners/endpoint"
 	"github.com/timeofmind/data-driven-framework-listeners/media"
@@ -38,9 +38,9 @@ func imageFetchRoute(rt *routing.Routing) {
 		return
 	}
 	if rt.Listeners == nil {
-		rt.Listeners = map[string]listener.Config{}
+		rt.Listeners = map[string]flow.Config{}
 	}
-	rt.Listeners[imageFetchName] = listener.Config{Name: imageFetchName, Type: "imagefetch", Settings: map[string]string{}}
+	rt.Listeners[imageFetchName] = flow.Config{Name: imageFetchName, Type: "imagefetch", Settings: map[string]string{}}
 }
 
 // imageFetcher names the routing's imagefetch listener: the first by name,

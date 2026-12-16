@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/timeofmind/data-driven-framework-go/layer/internal/listener"
+	"github.com/timeofmind/data-driven-framework-go/layer/flow"
 	"github.com/timeofmind/data-driven-framework-go/model"
 	"github.com/timeofmind/data-driven-framework-go/routing"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
@@ -89,7 +89,7 @@ func Services(ctx context.Context, dir, dsn string) ([]ServiceReport, error) {
 	for _, name := range configurableOf(rt, activated) {
 		cfg, routed := rt.Listeners[name]
 		if !routed {
-			cfg = listener.Config{Name: name, Type: activated[name], Settings: map[string]string{}}
+			cfg = flow.Config{Name: name, Type: activated[name], Settings: map[string]string{}}
 		}
 		info := infos[cfg.Type]
 		r := ServiceReport{Name: name, Kind: cfg.Type, Routed: routed, Waiting: !routed, Classes: flowsTo(rt, m, name)}

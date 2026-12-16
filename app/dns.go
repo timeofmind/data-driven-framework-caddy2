@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/timeofmind/data-driven-framework-go/layer/internal/listener"
+	"github.com/timeofmind/data-driven-framework-go/layer/flow"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
 	"github.com/timeofmind/data-driven-framework-listeners/cloudflare"
 )
@@ -137,7 +137,7 @@ type dnsNeed struct {
 }
 
 // askDNS puts one question to a zone's listener.
-func (a *App) askDNS(ctx context.Context, name string, fields map[string]any) (listener.Reply, error) {
+func (a *App) askDNS(ctx context.Context, name string, fields map[string]any) (flow.Reply, error) {
 	if err := a.Reg.Unconfigured(name); err != nil {
 		return nil, err
 	}
@@ -390,7 +390,7 @@ func (a *App) dnsPut(ctx context.Context, name string, needs []dnsNeed, want fun
 			if st.Type == "A" || st.Type == "AAAA" || st.Type == "CNAME" {
 				fields["proxied"] = false
 			}
-			if _, err := a.askDNS(ctx, name, fields); listener.IsPermanent(err) {
+			if _, err := a.askDNS(ctx, name, fields); flow.IsPermanent(err) {
 				failed[dnsKey(st)] = err.Error()
 			} else if err != nil {
 				return done, fmt.Errorf("%s %s: %w", st.Type, st.FQDN, err)

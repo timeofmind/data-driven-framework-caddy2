@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/timeofmind/data-driven-framework-go/layer/internal/listener"
+	"github.com/timeofmind/data-driven-framework-go/layer/flow"
 	"github.com/timeofmind/data-driven-framework-go/routing"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
 	webux "github.com/timeofmind/data-driven-framework-go/web-ux"
@@ -76,13 +76,13 @@ func googleRoute(rt *routing.Routing, cfg Config) {
 		name = "dd_google" // the app has a listener of another type by that name
 	}
 	if rt.Listeners == nil {
-		rt.Listeners = map[string]listener.Config{}
+		rt.Listeners = map[string]flow.Config{}
 	}
 	settings := map[string]string{}
 	if site := strings.TrimSpace(cfg.BaseURL); site != "" {
 		settings["site"] = site
 	}
-	rt.Listeners[name] = listener.Config{Name: name, Type: google.Type, Settings: settings}
+	rt.Listeners[name] = flow.Config{Name: name, Type: google.Type, Settings: settings}
 }
 
 // googleListenerName is the routing's google listener: the one named google,
@@ -152,7 +152,7 @@ func (a *App) googleClient(s map[string]string) (id, secret string, hosted bool)
 
 // askGoogle puts one question to the listener. The hosting's client is given
 // with the question: it is the program's, and no stored setting.
-func (a *App) askGoogle(ctx context.Context, fields map[string]any) (listener.Reply, error) {
+func (a *App) askGoogle(ctx context.Context, fields map[string]any) (flow.Reply, error) {
 	if a.googleName == "" {
 		return nil, errors.New("the app has no google listener")
 	}

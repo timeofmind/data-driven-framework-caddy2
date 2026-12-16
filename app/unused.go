@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strconv"
 
+	"github.com/timeofmind/data-driven-framework-go/layer/flow"
 	"github.com/timeofmind/data-driven-framework-go/layer/internal/listener"
 	"github.com/timeofmind/data-driven-framework-go/routing"
 	"github.com/timeofmind/data-driven-framework-listeners/endpoint"
@@ -44,7 +45,7 @@ func (a *App) activatedName(typ string) string {
 // gives it before it runs: a setting it does not open without, or providers
 // to choose. One with neither (a fetcher of pictures) has nothing to
 // activate in advance, and its card nothing to fill in.
-func givenByAnOwner(info listener.Info) bool {
+func givenByAnOwner(info flow.Info) bool {
 	if len(info.Providers) > 0 {
 		return true
 	}
@@ -92,14 +93,14 @@ func activatedOf(rt *routing.Routing, activated map[string]string) map[string]st
 
 // serviceCfg is a service of the page: one the routing names (routed), or
 // one an owner activated, which has no settings but those stored for it.
-func (a *App) serviceCfg(name string) (cfg listener.Config, routed, ok bool) {
+func (a *App) serviceCfg(name string) (cfg flow.Config, routed, ok bool) {
 	if cfg, ok := a.Reg.Routing.Listeners[name]; ok {
 		return cfg, true, true
 	}
 	if typ, ok := a.activatedServices()[name]; ok {
-		return listener.Config{Name: name, Type: typ, Settings: map[string]string{}}, false, true
+		return flow.Config{Name: name, Type: typ, Settings: map[string]string{}}, false, true
 	}
-	return listener.Config{}, false, false
+	return flow.Config{}, false, false
 }
 
 // serviceSettings are a service's settings as it runs with them — or, for
@@ -114,7 +115,7 @@ func (a *App) serviceSettings(name string, routed bool, stored map[string]string
 // serviceProblem is why a service is not ready: one of the routing, why it
 // is not open; one only activated, why it would not open with what is
 // stored for it (it is opened to see, and closed again).
-func (a *App) serviceProblem(cfg listener.Config, routed bool, stored map[string]string) error {
+func (a *App) serviceProblem(cfg flow.Config, routed bool, stored map[string]string) error {
 	if routed {
 		return a.Reg.Unconfigured(cfg.Name)
 	}

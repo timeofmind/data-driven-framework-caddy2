@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/timeofmind/data-driven-framework-go/layer/flow"
 	"github.com/timeofmind/data-driven-framework-go/layer/internal/listener"
 	"github.com/timeofmind/data-driven-framework-go/routing"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
@@ -77,7 +78,7 @@ func (sv serviceView) settled() bool {
 
 // currenciesText is a provider's currencies as the card shows them: the
 // codes, then the note; "" when the directory says nothing.
-func currenciesText(p *listener.Provider) string {
+func currenciesText(p *flow.Provider) string {
 	s := strings.Join(p.Currencies, ", ")
 	if p.CurrenciesNote != "" {
 		if s != "" {
@@ -146,7 +147,7 @@ func configurableOf(rt *routing.Routing, activated map[string]string) []string {
 // file names (each of its kind), or, when it names none, every kind the
 // type offers under its own name — in use when the (stored) providers
 // setting lists it, ranked by its place there.
-func providersOf(info listener.Info, cfg listener.Config, settings map[string]string) ([]providerView, bool) {
+func providersOf(info flow.Info, cfg flow.Config, settings map[string]string) ([]providerView, bool) {
 	if len(info.Providers) == 0 {
 		return nil, false
 	}
@@ -164,7 +165,7 @@ func providersOf(info listener.Info, cfg listener.Config, settings map[string]st
 		return out, true
 	}
 	inUse := map[string]int{}
-	for i, n := range listener.ProviderNames(settings["providers"]) {
+	for i, n := range flow.ProviderNames(settings["providers"]) {
 		inUse[n] = i + 1
 	}
 	var out []providerView
@@ -180,12 +181,12 @@ func providersOf(info listener.Info, cfg listener.Config, settings map[string]st
 
 // providerSettings are a provider's settings under its name: stripe's
 // secret_key is the listener's stripe_secret_key.
-func providerSettings(info listener.Info, kind, name string) []listener.Setting {
+func providerSettings(info flow.Info, kind, name string) []flow.Setting {
 	p := info.Provider(kind)
 	if p == nil {
 		return nil
 	}
-	out := make([]listener.Setting, 0, len(p.Settings))
+	out := make([]flow.Setting, 0, len(p.Settings))
 	for _, s := range p.Settings {
 		s.Name = name + "_" + s.Name
 		out = append(out, s)
@@ -195,8 +196,8 @@ func providerSettings(info listener.Info, kind, name string) []listener.Setting 
 
 // listenerSettings are the listener-wide settings offered as fields: all
 // of the type's own, less providers when the cards decide it.
-func listenerSettings(info listener.Info, derived bool) []listener.Setting {
-	var out []listener.Setting
+func listenerSettings(info flow.Info, derived bool) []flow.Setting {
+	var out []flow.Setting
 	for _, s := range info.Settings {
 		if s.Operator {
 			continue // the operator's to give, in the routing file: never on a page
@@ -209,8 +210,8 @@ func listenerSettings(info listener.Info, derived bool) []listener.Setting {
 	return out
 }
 
-func infosByType() map[string]listener.Info {
-	out := map[string]listener.Info{}
+func infosByType() map[string]flow.Info {
+	out := map[string]flow.Info{}
 	for _, i := range listener.Infos(false) {
 		out[i.Type] = i
 	}
@@ -553,7 +554,7 @@ func (a *App) serviceViews(ctx context.Context) []serviceView {
 // a bucket the app may do without) are returned apart, for the page to fold
 // under "Advanced" so a first look shows only what must be given. open says
 // one of the others holds a value, so the fold is not closed over it.
-func fieldsFor(settings []listener.Setting, inRouting map[string]string, values map[string]string, secrets map[string]bool) (main, advanced []ux.FormField, open bool) {
+func fieldsFor(settings []flow.Setting, inRouting map[string]string, values map[string]string, secrets map[string]bool) (main, advanced []ux.FormField, open bool) {
 	current := func(name string) string { // a setting's value as the page starts: stored, routed, else its default
 		if v, ok := inRouting[name]; ok {
 			return v
