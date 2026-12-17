@@ -138,6 +138,23 @@ func serve(t *testing.T, a *App) *httptest.Server {
 // for a login with no account yet, a password set there.
 func (b *browser) owner(email, name string) {
 	b.t.Helper()
+	at := "/admin/enter/" + b.enterKey(email)
+	code, _, _ := b.get(at)
+	if code == http.StatusSeeOther {
+		return // an account already: signed in
+	}
+	if code != http.StatusOK {
+		b.t.Fatalf("owner %s: the link's page: %d", email, code)
+	}
+	if code, body, _ := b.post(at, url.Values{"_view": {"admin_enter_sign_up"}, "pw": {"long enough pw"}, "pw_confirm": {"long enough pw"}, "name": {name}}); code != http.StatusSeeOther {
+		b.t.Fatalf("owner %s: setting the password: %d %s", email, code, extractAlert(body))
+	}
+}
+
+// enterKey is the key of a link that enters for email, made through the
+// records' API as the operator (the node's key).
+func (b *browser) enterKey(email string) string {
+	b.t.Helper()
 	v, ok := testApps.Load(b.base)
 	if !ok {
 		b.t.Fatalf("owner: no app served at %s (serve it with serve(t, a))", b.base)
@@ -169,17 +186,26 @@ func (b *browser) owner(email, name string) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+	return key
+}
+
+// The operator's link, opened again after its login set a password through
+// it (the builder signs in once to seed, then again to open the pages),
+// signs that account in as any link that enters does, within its time.
+func TestEnterLinkOpenedAgain(t *testing.T) {
+	_, srv := newTestApp(t)
+	b := newBrowser(t, srv)
+	key := b.enterKey("admin@example.com")
 	at := "/admin/enter/" + key
-	code, page, _ := b.get(at)
-	if code == http.StatusSeeOther {
-		return // an account already: signed in
+	if code, _, _ := b.get(at); code != http.StatusOK {
+		t.Fatalf("the link's page: %d", code)
 	}
-	if code != http.StatusOK {
-		b.t.Fatalf("owner %s: the link's page: %d", email, code)
+	if code, body, _ := b.post(at, url.Values{"_view": {"admin_enter_sign_up"}, "pw": {"long enough pw"}, "pw_confirm": {"long enough pw"}, "name": {"Admin"}}); code != http.StatusSeeOther {
+		t.Fatalf("setting the password: %d %s", code, extractAlert(body))
 	}
-	_ = page
-	if code, body, _ := b.post(at, url.Values{"_view": {"admin_enter_sign_up"}, "pw": {"long enough pw"}, "pw_confirm": {"long enough pw"}, "name": {name}}); code != http.StatusSeeOther {
-		b.t.Fatalf("owner %s: setting the password: %d %s", email, code, extractAlert(body))
+	again := newBrowser(t, srv)
+	if code, _, h := again.get(at); code != http.StatusSeeOther || h.Get("Location") != "/admin" {
+		t.Fatalf("the link opened again: %d %s", code, h.Get("Location"))
 	}
 }
 
