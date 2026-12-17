@@ -139,10 +139,14 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
   handler's page with its saved versions (`app/spec.go`) and `caddy specification` are
   gone; the tables they kept (`dd_spec_versions`, `dd_spec_parts`) are left as they
   are, and nothing reads them. The builder owns the documents and edits them.
-- **The admin area** is the same in every app and styled by its theme: Service
-  Configuration, **Media** (`/admin/media`, on a node with the hosting's media library)
-  and **Admins** (`/admin/admins`) are the server's sections (with **Sign-in**, **Bot Protection** and **DNS** when the app has them, and **Advanced** at the end of the menu, with **Service Configuration** and the **Data Manager** under it), and the app names its own in `admin.yaml` beside `app.yaml`
-  (`sections: [{label, path, level}]`; without it, the app's pages under `/admin/`).
+- **The admin area** is the same in every app and styled by its theme. Its navigation is
+  the framework's admin package's navigation set (`menu: admin`): the admin package's
+  sections (Admins, Stats, and Advanced with Service Configuration, the Specification and
+  the Data Manager), each package's own added to it (Media on a node with the hosting's
+  media library, Bot Protection behind its edge, Sign-in, DNS, Payment Checkout, …), and
+  the app's pages under `/admin/` or an `adds_to: admin` file of its own. The handler draws
+  none of it; it tells the host whether the node is a staging copy (DNS is then in the menu
+  once a zone is reached). An `admin.yaml` is refused.
   **Admins** is the framework's admin package's page (`DdAdmin`, taken by every app with
   accounts): the `admins` of the server's configuration are the owners, which the
   handler gives the host (`ServerOptions.Owners`) and the package keeps as `DdAdmin` rows

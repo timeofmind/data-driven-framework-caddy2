@@ -27,7 +27,7 @@ func TestSalesAgent(t *testing.T) {
 	}
 	dir := agentFixture(t)
 	a, srv := newTestAppAt(t, dir)
-	if got := strings.Join(sortedAnchors(a.site.AdminSections()), "|"); !strings.Contains(got, "Sales Agent /admin/agent") {
+	if got := adminMenu(a); !strings.Contains(got, "Sales Agent /admin/agent") {
 		t.Fatalf("an app with the overlay and a language model has Sales Agent: %s", got)
 	}
 	b := newBrowser(t, srv)

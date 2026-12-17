@@ -8,8 +8,6 @@ package app
 // app-features-as-yaml.md); the handler only moves an older app's rows into
 // the packages' records (settingsmove.go).
 
-const servicesPath = "/admin/services"
-
 // settingsClassName is the admin package's class of the listeners'
 // settings, one row per listener and setting (settings_rows).
 const settingsClassName = "DdServiceSetting"

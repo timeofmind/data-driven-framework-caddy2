@@ -11,6 +11,10 @@ import (
 // the admin area says so.
 var noticeAfter = time.Minute
 
+// waitingPath is the admin package's Stats → Waiting saves, where a notice
+// leads.
+const waitingPath = "/admin/stats/waiting"
+
 // adminNotices is what every page of the admin area tells its admins:
 // a listener that keeps refusing an entry of the change log, as soon as it
 // has gone on for a minute (it was once seen only in the server's log). It
@@ -24,10 +28,7 @@ var noticeAfter = time.Minute
 func (a *App) adminNotices() []webux.AdminNotice {
 	var out []webux.AdminNotice
 	see := func(text, linkText string) webux.AdminNotice {
-		if a.waitingPath == "" {
-			return webux.AdminNotice{Text: text}
-		}
-		return webux.AdminNotice{Text: text, Link: a.url(a.waitingPath), LinkText: linkText}
+		return webux.AdminNotice{Text: text, Link: a.url(waitingPath), LinkText: linkText}
 	}
 	for _, s := range a.Reg.StuckEntries() {
 		if time.Since(s.Since) < noticeAfter {

@@ -173,7 +173,7 @@ func until(t *testing.T, b *browser, path string, ok func(map[string]any) bool) 
 func TestMediaPage(t *testing.T) {
 	f := newFakeMedia(t)
 	a, srv := mediaApp(t, f)
-	if got := sortedAnchors(a.site.AdminSections()); !strings.Contains(strings.Join(got, "|"), "Media /admin/media") {
+	if got := adminMenu(a); !strings.Contains(got, "Media /admin/media") {
 		t.Fatalf("sections %v", got)
 	}
 	b := newBrowser(t, srv)

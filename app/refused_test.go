@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"database/sql"
-	webux "github.com/timeofmind/data-driven-framework-go/web-ux"
 	"io"
 	"log/slog"
 	"net/url"
@@ -11,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	webux "github.com/timeofmind/data-driven-framework-go/web-ux"
 )
 
 // On MariaDB (DDF_TEST_MYSQL_DSN): a change the database refuses for good

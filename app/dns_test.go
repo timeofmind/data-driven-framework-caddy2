@@ -141,7 +141,7 @@ func TestDNSPage(t *testing.T) {
 		return nil
 	}
 	look()
-	if !a.adminSectionShown("/admin/dns") || !strings.Contains(strings.Join(sortedAnchors(a.site.AdminSections()), "|"), "DNS /admin/dns") {
+	if !strings.Contains(adminMenu(a), "DNS /admin/dns") {
 		t.Error("the DNS section is in the menu before the token works: its page is where the zone is set up")
 	}
 	_, body, _ := b.get("/admin/dns")

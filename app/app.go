@@ -129,24 +129,11 @@ type App struct {
 	site    *webux.Site
 	auth    *runtime.Handle
 	log     *slog.Logger
-	// The admin area: its sections with the level each asks for, where the
-	// Admins page is, and the admins kept in the app's data as last read.
-	sections   []ux.Anchor
-	adminsPath string
-	// protectPath is where the Bot Protection page is ("": no bot defence).
-	protectPath string
-	// dnsPath is where the DNS page is ("": the app keeps no zone).
-	dnsPath string
 	loc     *time.Location
 	signer  *ux.Signer
 	node    *host.Node
 	srv     *host.Server
 	bg      context.Context // the app's lifetime, for what runs in the background
-	// statsPath is where Stats → Server is; logsPath where Logs is ("": the
-	// routing names no log store).
-	statsPath, logsPath string
-	// waitingPath is where Stats → Waiting saves is (stats.go).
-	waitingPath string
 }
 
 // New loads the model and pages, connects, brings the database up to date
@@ -178,6 +165,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	if cfg.Media {
 		man0.Take("media")
 	}
+	man0.Staging = cfg.Staging != "" // the packages' fact: DNS in the menu once a zone is reached
 	if cfg.Staging == "" {
 		// Stats → Google, every live app's: a preview has no tag, no page and
 		// asks Google nothing
@@ -216,68 +204,6 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	a := &App{cfg: cfg, man: man, Model: m, Reg: reg, Pages: pages,
 		log: cfg.Logger, loc: loc, node: node, bg: bg}
 	a.signer = ux.NewSigner(key)
-	adminsAt := adminsPath // the admin package's page, or the app's own there
-	specAt := specPath
-	// The Sign-in page is the signin package's, taken by an app whose
-	// routing names a signin listener.
-	signinAt := ""
-	if p, _ := pages.Match(signinPath); p != nil && p.Name == "admin-signin" {
-		signinAt = signinPath
-	}
-	protectAt := ""
-	if cfg.BotDefence != "" {
-		protectAt = protectPath // the bot_protection package's page
-	}
-	// DNS is the dns package's page, there when the routing names a
-	// cloudflare listener: where the zone is set up.
-	dnsAt := ""
-	if p, _ := pages.Match(dnsPath); p != nil && p.Name == "admin-dns" {
-		dnsAt = dnsPath
-	}
-	// Payment Checkout is the commerce package's page, there when the app
-	// takes payments.
-	checkoutAt := ""
-	if p, _ := pages.Match(checkoutPath); p != nil && p.Name == "admin-checkout" {
-		checkoutAt = checkoutPath
-	}
-	// Look & Feel is there when the frame is the framework's (a declared shell: the
-	// style settings are its <html>'s).
-	lookAt := ""
-	if man.Layout != nil {
-		lookAt = lookPath // the admin package's page
-	}
-	// The Data Manager is in every app's admin area, under Advanced: the
-	// admin package's pages.
-	dataAt := dataPath
-	// Stats → Server and Waiting saves are in every app's admin area; Logs,
-	// under Advanced, when the routing names a log store: the admin
-	// package's pages (stats.go).
-	statsAt, waitingAt := statsServerPath, waitingPath
-	logsAt := ""
-	if logsListenerName(reg) != "" {
-		logsAt = logsPath
-	}
-	// Stats → Google: the google package's page (the host takes it)
-	googleAt := ""
-	if p, _ := pages.Match(googlePath); p != nil && p.Name == "admin-google" {
-		googleAt = googlePath
-	}
-	mediaAt := ""
-	if p, _ := pages.Match(mediaPath); p != nil && p.Name == "admin-media" {
-		mediaAt = mediaPath // the media package's page: the hosting gives the library
-	}
-	agentAt := "" // the agent package's page, where a page has the overlay
-	if p, _ := pages.Match(agentPath); p != nil && p.Name == "admin-agent" {
-		agentAt = agentPath
-	}
-	adminSections, err := loadAdminSections(cfg.AppDir, pages, mediaAt, adminsAt, specAt, signinAt, protectAt, dnsAt, checkoutAt, agentAt, lookAt, dataAt, statsAt, waitingAt, logsAt, googleAt)
-	if err != nil {
-		cancel()
-		return nil, err
-	}
-	a.sections, a.adminsPath, a.protectPath, a.dnsPath = adminSections, adminsAt, protectAt, dnsAt
-	a.statsPath, a.logsPath = statsAt, logsAt
-	a.waitingPath = waitingAt
 	if h, err := reg.AuthClass(); err == nil {
 		a.auth = h
 	}
@@ -315,7 +241,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	a.site, err = webux.New(webux.Options{
 		Engine: a.engine, Name: man.Name, Tagline: man.Tagline, Nav: man.Nav, ThemeDir: man.ThemeDir(), MobileDir: man.MobileDir(), Layout: man.Layout,
 		Signup: a.auth != nil && man.SignupEnabled(), Reset: resetOffered(pages), Log: cfg.Logger,
-		Upload: a.uploadView, UploadInfo: a.uploadInfo, AdminSections: adminNav(adminSections, specAt, dataAt, statsAt, waitingAt, logsAt, googleAt), AdminNotices: a.adminNotices, AdminSectionShown: a.adminSectionShown,
+		Upload: a.uploadView, UploadInfo: a.uploadInfo, AdminNotices: a.adminNotices,
 		Principal: a.principal, SessionTTL: cfg.SessionTTL, SecureCookies: cfg.SecureCookies, Guests: guests,
 		SolverScript: cfg.BotDefence, ChallengeHeader: challengeHeader, ChallengeValue: challengeValue,
 		Watch: func(n int) (<-chan runtime.Notice, func()) {
@@ -449,34 +375,20 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 		// an outside service's call to a listener (a processor's webhook): the
 		// framework's, onto the routing layer as it came
 		a.site.ServeHook(a.webRequest(rq), strings.TrimPrefix(path, webux.HookPath))
-	case path == statsPath && a.statsPath != "":
-		http.Redirect(w, r, a.url(a.statsPath), http.StatusSeeOther) // the menu's own address: its first page
 	case parts[0] == "api" && len(parts) >= 2 && parts[1] == "v1":
 		a.api(rq, parts[2:])
 	default:
 		if p, _ := a.Pages.Match(path); p == nil {
 			return false
 		}
-		// A page in a section of the admin area that names a level is for
-		// the admins whose authority reaches it.
-		level := a.sectionLevel(path)
 		if r.Method == http.MethodGet && r.URL.Query().Get("_live") == "1" {
 			a.wrap(rq, func(rq *request) error {
-				if level > 0 && !rq.p.AdminAllowed(level) {
-					return errForbidden
-				}
 				a.site.ServeLive(a.webRequest(rq), path)
 				return nil
 			})
 			return true
 		}
 		a.wrap(rq, func(rq *request) error {
-			if level > 0 && !rq.p.AdminAllowed(level) {
-				if rq.p == nil {
-					return errStatus(http.StatusUnauthorized, "Please sign in first")
-				}
-				return errForbidden
-			}
 			// A redraw after a push names the newest version the browser was
 			// pushed (by any node): this node waits to have applied it, so
 			// the page is never older than the push that asked for it.

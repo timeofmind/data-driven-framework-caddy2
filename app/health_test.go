@@ -1,11 +1,12 @@
 package app
 
 import (
-	"github.com/timeofmind/data-driven-framework-go/host"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/timeofmind/data-driven-framework-go/host"
 )
 
 // The node's health is asked at /_dd/health: 200 and "ok" for a loaded app,

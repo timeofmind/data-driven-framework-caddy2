@@ -7,11 +7,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/timeofmind/data-driven-framework-go/ux"
 )
 
 // The Admins page is the admin package's: the configuration's logins are the
 // owners (level 0); admins added there by login with a level are kept in the
-// app's data (DdAdmin) and reach the sections whose level is above their
+// app's data (DdAdmin) and reach the pages whose level is above their
 // own. An admin adds only admins of less authority than theirs.
 func TestAdminsPage(t *testing.T) {
 	if os.Getenv("DDF_TEST_MYSQL_DSN") != "" {
@@ -19,14 +21,14 @@ func TestAdminsPage(t *testing.T) {
 	}
 	dir := servicesFixture(t, true)
 	os.RemoveAll(filepath.Join(dir, "theme"))
-	os.WriteFile(filepath.Join(dir, "admin.yaml"), []byte("sections:\n  - {label: Walks, path: /c/walks, level: 3}\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "pages", "admin-walks.yaml"), []byte("path: /admin/walks\ntitle: Walks\naccess: admin\nlevel: 3\ninterface_views:\n  - {type: text, name: hi, text: Walks}\n"), 0o644)
 	_, srv := newServicesApp(t, dir, []byte("0123456789abcdef0123456789abcdef"))
 	owner, bea, cat := newBrowser(t, srv), newBrowser(t, srv), newBrowser(t, srv)
 	owner.owner("admin@example.com", "Owner")
 	bea.signup("bea@example.com", "Bea")
 	cat.signup("cat@example.com", "Cat")
 
-	for _, p := range []string{"/admin/admins", "/admin/services", "/admin/stats/server", "/c/walks"} {
+	for _, p := range []string{"/admin/admins", "/admin/services", "/admin/stats/server", "/admin/walks"} {
 		if code, _, _ := bea.get(p); code != http.StatusForbidden && code != http.StatusSeeOther {
 			t.Fatalf("a member at %s: %d", p, code)
 		}
@@ -42,7 +44,7 @@ func TestAdminsPage(t *testing.T) {
 	if code, body := add(owner, "bea@example.com", "1"); code != http.StatusSeeOther {
 		t.Fatalf("adding bea: %d\n%s", code, extractAlert(body))
 	}
-	for _, p := range []string{"/admin/admins", "/admin/services", "/admin/stats/server", "/c/walks"} {
+	for _, p := range []string{"/admin/admins", "/admin/services", "/admin/stats/server", "/admin/walks"} {
 		if code, _, _ := bea.get(p); code != http.StatusOK {
 			t.Fatalf("a level-1 admin at %s: %d", p, code)
 		}
@@ -57,13 +59,43 @@ func TestAdminsPage(t *testing.T) {
 	if code, _, _ := cat.get("/admin/stats/server"); code != http.StatusOK {
 		t.Fatalf("cat at the server's figures: %d", code)
 	}
+	// the admin area's navigation is the admin package's menu: each admin
+	// has the items whose pages their level reaches
+	nav := func(b *browser) string {
+		_, body, _ := b.get("/admin/stats/server")
+		i := strings.Index(body, `aria-label="Admin"`)
+		if i < 0 {
+			return ""
+		}
+		return body[i : i+strings.Index(body[i:], "</nav>")]
+	}
+	for _, c := range []struct {
+		who        *browser
+		has, lacks []string
+	}{
+		{owner, []string{`href="/admin/admins"`, `href="/admin/stats/server"`, `href="/admin/services"`, `href="/admin/data"`, `href="/admin/walks"`, ">Advanced<", ">Stats<"}, nil},
+		{bea, []string{`href="/admin/admins"`, `href="/admin/services"`, `href="/admin/walks"`}, []string{`href="/admin/data"`}},
+		{cat, []string{`href="/admin/stats/server"`}, []string{`href="/admin/services"`, `href="/admin/admins"`, `href="/admin/walks"`, `href="/admin/data"`}},
+	} {
+		n := nav(c.who)
+		for _, w := range c.has {
+			if !strings.Contains(n, w) {
+				t.Errorf("a menu lacks %s:\n%s", w, n)
+			}
+		}
+		for _, w := range c.lacks {
+			if strings.Contains(n, w) {
+				t.Errorf("a menu has %s:\n%s", w, n)
+			}
+		}
+	}
 	if code, _, _ := cat.get("/admin/services"); code == http.StatusOK {
 		t.Fatalf("cat, level 3, at services: %d", code)
 	}
 	if code, _, _ := cat.get("/admin/admins"); code == http.StatusOK {
 		t.Fatal("cat, level 3, at the Admins page")
 	}
-	if code, _, _ := cat.get("/c/walks"); code != http.StatusForbidden {
+	if code, _, _ := cat.get("/admin/walks"); code != http.StatusForbidden {
 		t.Fatalf("cat at a level-3 section: %d", code)
 	}
 	if _, body, _ := owner.get("/admin/admins"); !strings.Contains(body, "cat@example.com") || !strings.Contains(body, "invited") && !strings.Contains(body, "added") {
@@ -95,4 +127,28 @@ func TestAdminInvitationNotBySignup(t *testing.T) {
 	if code, _, _ := someone.get("/admin/stats/server"); code != http.StatusForbidden {
 		t.Fatalf("an account made by plain sign-up with an invited login: %d", code)
 	}
+}
+
+// adminMenu is the admin area's navigation as the app's pages have it (the
+// admin package's menu: admin): each item's label and path, a submenu's
+// items after it.
+func adminMenu(a *App) string {
+	var out []string
+	var walk func(its []*ux.MenuItem)
+	walk = func(its []*ux.MenuItem) {
+		for _, it := range its {
+			pth := it.Path
+			if p := a.Pages.Page(it.Page); p != nil {
+				pth = p.Path
+			}
+			out = append(out, strings.TrimSpace(it.Label+" "+pth))
+			walk(it.Items)
+		}
+	}
+	for _, m := range a.Pages.Menus() {
+		if m.Name == "admin" {
+			walk(m.Items)
+		}
+	}
+	return strings.Join(out, "|")
 }

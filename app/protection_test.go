@@ -42,12 +42,12 @@ func TestBotProtection(t *testing.T) {
 	if _, body, _ := bea.get("/"); !strings.Contains(body, tag) {
 		t.Fatalf("the home page has no solver:\n%s", body)
 	}
-	if code, _, _ := bea.get(protectPath); code != http.StatusForbidden {
+	if code, _, _ := bea.get("/admin/bot-protection"); code != http.StatusForbidden {
 		t.Fatalf("a member at the page: %d", code)
 	}
 	var body string
 	for i := 0; i < 100; i++ {
-		_, body, _ = owner.get(protectPath)
+		_, body, _ = owner.get("/admin/bot-protection")
 		if strings.Contains(body, "/api/v1/*") {
 			break
 		}
@@ -56,14 +56,14 @@ func TestBotProtection(t *testing.T) {
 	if !strings.Contains(body, ">Bot Protection</a>") || !strings.Contains(body, "/api/v1/*") {
 		t.Fatalf("the page:\n%s", body)
 	}
-	if code, body, _ := owner.post(protectPath, url.Values{"_view": {"protect_add"}, "path": {"/hooks/partner"}}); code != http.StatusSeeOther {
+	if code, body, _ := owner.post("/admin/bot-protection", url.Values{"_view": {"protect_add"}, "path": {"/hooks/partner"}}); code != http.StatusSeeOther {
 		t.Fatalf("opting out: %d\n%s", code, extractAlert(body))
 	}
 	r, err := a.Reg.MustClass("DdBotExempt").First(context.Background(), runtime.Query{Where: []runtime.Cond{runtime.Eq("path", "/hooks/partner")}})
 	if err != nil || r.String("added_by") != "admin@example.com" {
 		t.Fatalf("kept: %v %v", r, err)
 	}
-	if code, _, _ := owner.post(protectPath, url.Values{"_view": {"protect_add"}, "path": {"/x {"}}); code == http.StatusSeeOther {
+	if code, _, _ := owner.post("/admin/bot-protection", url.Values{"_view": {"protect_add"}, "path": {"/x {"}}); code == http.StatusSeeOther {
 		t.Fatal("a path that is none was taken")
 	}
 
@@ -74,7 +74,7 @@ func TestBotProtection(t *testing.T) {
 	if _, body, _ := pb.get("/"); strings.Contains(body, "hashcash") {
 		t.Fatal("a solver without bot_defence")
 	}
-	if code, _, _ := pb.get(protectPath); code == http.StatusOK {
+	if code, _, _ := pb.get("/admin/bot-protection"); code == http.StatusOK {
 		t.Fatal("the page without bot_defence")
 	}
 }

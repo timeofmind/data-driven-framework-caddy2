@@ -39,13 +39,13 @@ func TestDataManager(t *testing.T) {
 	owner.owner("admin@example.com", "Owner")
 	bea.signup("bea@example.com", "Bea")
 
-	if code, _, _ := bea.get(dataPath); code == http.StatusOK {
+	if code, _, _ := bea.get("/admin/data"); code == http.StatusOK {
 		t.Fatalf("a member at the page: %d", code)
 	}
 	var code int
 	var body string
 	for i := 0; i < 250; i++ {
-		if code, body, _ = owner.get(dataPath); strings.Contains(body, `href="/admin/data/Route"`) {
+		if code, body, _ = owner.get("/admin/data"); strings.Contains(body, `href="/admin/data/Route"`) {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -85,63 +85,6 @@ func TestDataManager(t *testing.T) {
 	}
 }
 
-// adminNav puts Service Configuration, Specification and the Data Manager under Advanced,
-// at the end — after the app's own sections and the Stats menu — and leaves
-// the rest as it was; admin.yaml sets the Data Manager's level by its path.
-func TestAdminNav(t *testing.T) {
-	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "admin.yaml"), []byte("sections:\n  - {label: Orders, path: /admin/orders}\n  - {path: /admin/data, level: 3}\n"), 0o644)
-	sections, err := loadAdminSections(dir, nil, mediaPath, adminsPath, specPath, "", "", "", "", "", "", dataPath, statsServerPath, waitingPath, "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	nav := adminNav(sections, specPath, dataPath, statsServerPath, waitingPath, "", "")
-	if len(nav) != len(sections)-3 || nav[len(nav)-3].Label != "Orders" {
-		t.Fatalf("the navigation: %+v", nav)
-	}
-	// Specification is under Advanced, not a section of the bar
-	for _, n := range nav {
-		if n.Label == "Specification" {
-			t.Fatalf("Specification is in the bar: %+v", nav)
-		}
-	}
-	// Stats is a menu of its own, before Advanced: Server in it, every admin's
-	if st := nav[len(nav)-2]; st.Label != "Stats" || st.URL != statsServerPath || st.Level != 0 || len(st.Sub) != 2 || st.Sub[0].Label != "Server" || st.Sub[1].Label != "Waiting saves" || st.Sub[1].Level != servicesLevel {
-		t.Fatalf("Stats: %+v", st)
-	}
-	adv := nav[len(nav)-1]
-	if adv.Label != "Advanced" || adv.URL != servicesPath || len(adv.Sub) != 3 ||
-		adv.Sub[0].Label != "Service Configuration" || adv.Sub[0].URL != servicesPath || adv.Sub[0].Level != servicesLevel ||
-		adv.Sub[1].Label != "Specification" || adv.Sub[1].URL != specPath || adv.Sub[1].Level != servicesLevel ||
-		adv.Sub[2].Label != "Data Manager" || adv.Sub[2].URL != dataPath || adv.Sub[2].Level != 3 {
-		t.Fatalf("Advanced: %+v", adv)
-	}
-	for _, n := range nav[:len(nav)-2] {
-		if n.URL == dataPath || n.URL == servicesPath || len(n.Sub) > 0 {
-			t.Fatalf("the Data Manager beside the menu: %+v", nav)
-		}
-	}
-}
-
-// admin.yaml's roles give an app's section to the accounts of those roles;
-// the server's own sections take none.
-func TestAdminSectionRolesLoaded(t *testing.T) {
-	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "admin.yaml"), []byte("sections:\n  - {label: Content, path: /content, roles: [editor]}\n"), 0o644)
-	sections, err := loadAdminSections(dir, nil, mediaPath, adminsPath, specPath, "", "", "", "", "", "", dataPath, statsServerPath, waitingPath, "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	last := sections[len(sections)-1]
-	if last.URL != "/content" || len(last.Roles) != 1 || last.Roles[0] != "editor" {
-		t.Fatalf("%+v", last)
-	}
-	os.WriteFile(filepath.Join(dir, "admin.yaml"), []byte("sections:\n  - {path: /admin/data, roles: [editor]}\n"), 0o644)
-	if _, err := loadAdminSections(dir, nil, mediaPath, adminsPath, specPath, "", "", "", "", "", "", dataPath, statsServerPath, waitingPath, "", ""); err == nil || !strings.Contains(err.Error(), "takes no roles") {
-		t.Fatalf("a server's section given a role: %v", err)
-	}
-}
-
 // Every app has its diagrams in the admin area, for admins alone: the admin
 // package's pages, each drawn in the frame of its own the page may hold; the
 // framework's own classes are not in them.
@@ -161,14 +104,14 @@ func TestDiagramsInTheAdminArea(t *testing.T) {
 	srv := serve(t, a)
 	t.Cleanup(func() { srv.Close(); a.Close() })
 	a.Reg.AskDue(context.Background(), time.Now().Add(time.Hour))
-	if code, _, _ := newBrowser(t, srv).get(diagramsPath); code == http.StatusOK {
+	if code, _, _ := newBrowser(t, srv).get("/admin/diagrams"); code == http.StatusOK {
 		t.Fatalf("a visitor reads the diagrams: %d", code)
 	}
 	owner := newBrowser(t, srv)
 	owner.owner("admin@example.com", "Owner")
 	var body string
 	for i := 0; i < 250; i++ {
-		if _, body, _ = owner.get(diagramsPath); strings.Contains(body, `href="/admin/diagrams/class"`) {
+		if _, body, _ = owner.get("/admin/diagrams"); strings.Contains(body, `href="/admin/diagrams/class"`) {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -176,7 +119,7 @@ func TestDiagramsInTheAdminArea(t *testing.T) {
 	if !strings.Contains(body, `href="/admin/diagrams/class"`) || !strings.Contains(body, "Class diagram") {
 		t.Fatalf("the diagrams:\n%s", body)
 	}
-	code, body, hdr := owner.get(diagramsPath + "/class")
+	code, body, hdr := owner.get("/admin/diagrams" + "/class")
 	if code != http.StatusOK || !strings.Contains(body, `data-dd-c="diagram"`) || !strings.Contains(body, "classDiagram") ||
 		strings.Contains(body, "FrameworkFeed") || strings.Contains(body, "DdSession") || strings.Contains(body, "DdService") ||
 		!strings.Contains(hdr.Get("Content-Security-Policy"), "frame-src 'self'") {
@@ -188,7 +131,7 @@ func TestDiagramsInTheAdminArea(t *testing.T) {
 	}
 	// the Specification: the app's documents, read only, drawn from their Markdown
 	for i := 0; i < 250; i++ {
-		if _, body, _ = owner.get(specPath); strings.Contains(body, `href="/admin/specification/business-logic"`) {
+		if _, body, _ = owner.get("/admin/specification"); strings.Contains(body, `href="/admin/specification/business-logic"`) {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -196,7 +139,7 @@ func TestDiagramsInTheAdminArea(t *testing.T) {
 	if !strings.Contains(body, "The club") {
 		t.Fatalf("the Specification:\n%s", body)
 	}
-	if code, body, _ := owner.get(specPath + "/business-logic"); code != http.StatusOK || !strings.Contains(body, "<strong>members</strong>") || strings.Contains(body, "<textarea") {
+	if code, body, _ := owner.get("/admin/specification" + "/business-logic"); code != http.StatusOK || !strings.Contains(body, "<strong>members</strong>") || strings.Contains(body, "<textarea") {
 		t.Fatalf("the specification: %d\n%s", code, body)
 	}
 }

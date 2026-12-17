@@ -100,10 +100,10 @@ emits:
 
 	// Stats → Server: the admin package's page, every admin's; the menu's
 	// own address leads to it
-	if code, _, _ := bea.get(statsServerPath); code == http.StatusOK {
+	if code, _, _ := bea.get("/admin/stats/server"); code == http.StatusOK {
 		t.Fatalf("a member at the Server page: %d", code)
 	}
-	code, body, _ := owner.get(statsServerPath)
+	code, body, _ := owner.get("/admin/stats/server")
 	if code != http.StatusOK || !strings.Contains(body, "The nodes now") || !strings.Contains(body, "By the hour") || !strings.Contains(body, "node-a") ||
 		!strings.Contains(body, `<a href="/admin/stats/waiting">Waiting saves</a>`) || !strings.Contains(body, `<a href="/admin/logs">Logs</a></div>`) {
 		t.Fatalf("the Server page: %d\n%s", code, body)
@@ -111,7 +111,7 @@ emits:
 	if strings.Index(body, "<summary>Stats") > strings.Index(body, "<summary>Advanced") {
 		t.Errorf("Stats is after Advanced in the menu")
 	}
-	if code, _, hd := owner.get(statsPath); code != http.StatusOK && hd.Get("Location") == "" {
+	if code, _, hd := owner.get("/admin/stats"); code != http.StatusOK && hd.Get("Location") == "" {
 		t.Errorf("the menu's own address: %d", code)
 	}
 
@@ -142,10 +142,10 @@ emits:
 		t.Errorf("what the log store was asked: %s", asked)
 	}
 	mu.Unlock()
-	if code, _, _ := bea.get(logsPath); code == http.StatusOK {
+	if code, _, _ := bea.get("/admin/logs"); code == http.StatusOK {
 		t.Fatalf("a member at Logs: %d", code)
 	}
-	code, body, _ = owner.get(logsPath)
+	code, body, _ = owner.get("/admin/logs")
 	if code != http.StatusOK || !strings.Contains(body, "the mail was refused") || !strings.Contains(body, `<a href="/admin/logs" class="active">Logs</a>`) {
 		t.Fatalf("the Logs page: %d\n%s", code, body)
 	}
@@ -168,11 +168,11 @@ func TestNoLogsWithoutALogStore(t *testing.T) {
 	t.Cleanup(func() { srv.Close(); a.Close() })
 	owner := newBrowser(t, srv)
 	owner.owner("admin@example.com", "Owner")
-	code, body, _ := owner.get(statsServerPath)
+	code, body, _ := owner.get("/admin/stats/server")
 	if code != http.StatusOK || strings.Contains(body, ">Logs</a>") || !strings.Contains(body, "None has ended since") {
 		t.Fatalf("the Server page: %d\n%s", code, body)
 	}
-	if code, _, _ := owner.get(logsPath); code == http.StatusOK {
+	if code, _, _ := owner.get("/admin/logs"); code == http.StatusOK {
 		t.Errorf("a Logs page with no log store: %d", code)
 	}
 }
