@@ -573,7 +573,6 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 	}
 	h.Set("Content-Security-Policy", a.csp())
 
-	feedPage, _ := a.Pages.FeedCalendar()
 	switch {
 	case parts[0] == "static" && len(parts) >= 2:
 		a.site.ServeStatic(a.webRequest(rq), strings.Join(parts[1:], "/"))
@@ -609,10 +608,6 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 		a.wrap(rq, a.dnsAdmin)
 	case path == a.signinPath && a.auth != nil:
 		a.wrap(rq, a.signinAdmin)
-	case feedPage != nil && a.auth != nil && path == strings.TrimRight(feedPage.Path, "/")+"/feed":
-		a.wrap(rq, a.feedPage)
-	case feedPage != nil && a.auth != nil && strings.HasPrefix(path, strings.TrimRight(feedPage.Path, "/")+"/feed/"):
-		a.feedICS(w, r, strings.TrimPrefix(path, strings.TrimRight(feedPage.Path, "/")+"/feed/"))
 	case parts[0] == "api" && len(parts) >= 2 && parts[1] == "v1":
 		a.api(rq, parts[2:])
 	default:

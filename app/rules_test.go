@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -184,21 +185,25 @@ func TestReschedule(t *testing.T) {
 }
 
 // TestCalendarFeed: the personal calendar as an iCalendar feed at a private
-// URL — entries span their meet's days, shared listings stay out, a reset
-// link cuts off the old one, and unknown tokens find nothing.
+// URL (the accounts package's) — entries span their meet's days, shared
+// listings stay out, a link turned off finds nothing, and an address made
+// before the package (its token kept) goes on working.
 func TestCalendarFeed(t *testing.T) {
-	_, srv := newTestApp(t)
+	a, srv := newTestApp(t)
 	b := newBrowser(t, srv)
 	b.signup("ann@example.org", "Ann")
 	meet := mustID(b.create("/c/meets/new", url.Values{"name": {"Coast relays; day, one"}, "start_date": {time.Now().AddDate(0, 1, 0).Format("2006-01-02")},
 		"end_date": {time.Now().AddDate(0, 1, 2).Format("2006-01-02")}}))
 	b.create("/c/meet-entries/new?meet_id="+itoa(meet), url.Values{"meet_id": {itoa(meet)}})
+	if code, _, _ := b.post("/calendar/feed", url.Values{"_view": {"feed_make"}}); code != http.StatusSeeOther {
+		t.Fatalf("making the link: %d", code)
+	}
 	_, page, _ := b.get("/calendar/feed")
-	m := regexp.MustCompile(`value="(http[^"]+/calendar/feed/([0-9a-f]{64})\.ics)"`).FindStringSubmatch(page)
+	m := regexp.MustCompile(`(http[^"<\s]+(/calendar/feed/[^"<\s/]+\.ics))`).FindStringSubmatch(page)
 	if m == nil {
 		t.Fatalf("feed page should show the private link:\n%s", page)
 	}
-	feedPath := "/calendar/feed/" + m[2] + ".ics"
+	feedPath := m[2]
 	anon := newBrowser(t, srv)
 	code, ics, hdr := anon.get(feedPath)
 	if code != http.StatusOK || !strings.HasPrefix(hdr.Get("Content-Type"), "text/calendar") {
@@ -220,11 +225,27 @@ func TestCalendarFeed(t *testing.T) {
 			t.Errorf("unfolded line: %q", l)
 		}
 	}
-	if code, _, _ := b.post("/calendar/feed", url.Values{}); code != http.StatusSeeOther {
-		t.Fatalf("reset: %d", code)
+	// Turned off: the link finds nothing.
+	feeds := a.Reg.MustClass("DdCalendarFeed")
+	mine, err := feeds.List(context.Background(), runtime.Query{})
+	if err != nil || len(mine) != 1 {
+		t.Fatalf("ann's feed: %v %v", mine, err)
+	}
+	if code, body, _ := b.post("/calendar/feed", url.Values{"_view": {"feed_off"}, "_op": {"delete"}, "_record": {itoa(mine[0].ID())}}); code != http.StatusSeeOther {
+		t.Fatalf("turning it off: %d %s", code, extractAlert(body))
 	}
 	if code, _, _ := anon.get(feedPath); code != http.StatusNotFound {
-		t.Error("the old link must stop working after a reset")
+		t.Error("the old link must stop working once turned off")
+	}
+	// An address made before the package: its token, kept as it was.
+	old := strings.Repeat("ab", 32)
+	ann := a.Reg.MustClass("Member")
+	acc, _ := ann.First(context.Background(), runtime.Query{Where: []runtime.Cond{runtime.Eq("email", "ann@example.org")}})
+	if err := feeds.Save(context.Background(), feeds.New(map[string]any{"principal_id": acc.ID(), "token": old})); err != nil {
+		t.Fatal(err)
+	}
+	if code, ics, _ := anon.get("/calendar/feed/" + old + ".ics"); code != http.StatusOK || !strings.Contains(ics, "Coast relays") {
+		t.Errorf("an address made before: %d", code)
 	}
 	if code, _, _ := anon.get("/calendar/feed/" + strings.Repeat("0", 64) + ".ics"); code != http.StatusNotFound {
 		t.Error("unknown token")

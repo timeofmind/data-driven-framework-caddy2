@@ -41,11 +41,12 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
 - **The scripts** web-ux builds — the model's rules for forms, calendar drag, list
   reordering — at `/_dd/<name>.<hash>.js`, cached for good. The CSP allows only the
   site's own scripts (`script-src 'self'`).
-- **Calendar feed**: a calendar view with `feed: true` gets `<its path>/feed`: each
-  signed-in person's private iCalendar link (`<path>/feed/<token>.ics`) to subscribe to
-  from Google Calendar ("From URL"), Apple Calendar or Outlook — that view's entries for
-  them from six months back to eighteen ahead, as all-day events. Resetting the link
-  cuts off the old one at once.
+- **Calendar feed** (the framework's accounts package, not the handler's): a calendar
+  view with `feed: true` gets `<its path>/feed`: each signed-in person's private
+  iCalendar link (`<path>/feed/<key>.ics`) to subscribe to from Google Calendar ("From
+  URL"), Apple Calendar or Outlook — that view's entries for them from six months back to
+  eighteen ahead. Turning the link off cuts it off at once; links made before go on
+  working.
 - **A directory of listeners** at `GET /api/v1/_listeners`: the listener types the
   framework supports, each with its settings and which are secrets (`listener.Infos`),
   for an admin page offering the services an admin may supply a key for.
@@ -354,8 +355,7 @@ page asks the owner for a client of their own.
 
 The handler answers its pages' paths (the accounts package's among them: sign-in,
 sign-up, sign-out, `/me`, and the password reset where the app routes mail — **the
-handler sends no mail itself**), `/signup` for an admin's link, a
-calendar's `/feed`, `/admin/services`, `/admin/checkout`, `/admin/media`, `/admin/admins`, `/admin/specification`, `/static/…`, `/_dd/…` (scripts, `/_dd/pay/…`,
+handler sends no mail itself**), `/signup` for an admin's link, `/admin/services`, `/admin/checkout`, `/admin/media`, `/admin/admins`, `/admin/specification`, `/static/…`, `/_dd/…` (scripts, `/_dd/pay/…`,
 `/_dd/media/…` for the Media page and members' pictures) and `/api/v1/…`;
 everything else falls through to the next handler. A page file may not claim
 `/admin/services` or `/admin/media`.
@@ -384,7 +384,7 @@ A theme replaces any of web-ux's templates by file name — `layout.html` (defin
 `head` and `foot`, the frame of every page), `page.html`, the interface views'
 `iv-list.html`, `iv-calendar.html`, `iv-detail.html`, `iv-form.html`,
 `iv-chips.html`, `iv-upload.html`, `iv-text.html`, and `confirm`, `error`, `login`,
-`signup`, `forgot`, `reset`, `feed` — and supplies `static/` (served at `/static/…`). Anything it leaves
+`signup`, `forgot`, `reset` — and supplies `static/` (served at `/static/…`). Anything it leaves
 out comes from the built-in look. An app's `mobile/` replaces any of those templates again
 for a phone (its User-Agent, or `?dd_view=mobile|desktop`, kept in a cookie): the same
 pages at the same addresses, drawn for a small screen (framework
