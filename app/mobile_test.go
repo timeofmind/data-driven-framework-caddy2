@@ -179,7 +179,7 @@ func TestMobileBasePath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(a)
+	srv := serve(t, a)
 	t.Cleanup(func() { srv.Close(); a.Close() })
 	resp, body := uaGet(t, srv, "/club/login?dd_view=mobile", uaDesktop)
 	if !strings.Contains(body, `href="/club/login?dd_view=desktop"`) {

@@ -5,7 +5,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -32,12 +31,12 @@ func TestDataManager(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(a)
+	srv := serve(t, a)
 	t.Cleanup(func() { srv.Close(); a.Close() })
 	ctx := context.Background()
 	a.Reg.AskDue(ctx, time.Now().Add(time.Hour))
 	owner, bea := newBrowser(t, srv), newBrowser(t, srv)
-	owner.signup("admin@example.com", "Owner")
+	owner.owner("admin@example.com", "Owner")
 	bea.signup("bea@example.com", "Bea")
 
 	if code, _, _ := bea.get(dataPath); code == http.StatusOK {
@@ -159,14 +158,14 @@ func TestDiagramsInTheAdminArea(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(a)
+	srv := serve(t, a)
 	t.Cleanup(func() { srv.Close(); a.Close() })
 	a.Reg.AskDue(context.Background(), time.Now().Add(time.Hour))
 	if code, _, _ := newBrowser(t, srv).get(diagramsPath); code == http.StatusOK {
 		t.Fatalf("a visitor reads the diagrams: %d", code)
 	}
 	owner := newBrowser(t, srv)
-	owner.signup("admin@example.com", "Owner")
+	owner.owner("admin@example.com", "Owner")
 	var body string
 	for i := 0; i < 250; i++ {
 		if _, body, _ = owner.get(diagramsPath); strings.Contains(body, `href="/admin/diagrams/class"`) {

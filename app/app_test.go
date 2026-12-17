@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -28,6 +29,7 @@ import (
 
 	"github.com/timeofmind/data-driven-framework-go/layer/layertest"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
+	"github.com/timeofmind/data-driven-framework-go/ux"
 )
 
 // The tests run the handler against testdata/walkclub, a small fixture app
@@ -54,7 +56,7 @@ func newTestAppAt(t *testing.T, dir string) (*App, *httptest.Server) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(a)
+	srv := serve(t, a)
 	t.Cleanup(func() { srv.Close(); a.Close() })
 	return a, srv
 }
@@ -118,6 +120,67 @@ func (b *browser) post(path string, form url.Values) (int, string, string) {
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
 	return resp.StatusCode, string(body), resp.Header.Get("Location")
+}
+
+// testApps are the apps the tests serve, by their address: for owner.
+var testApps sync.Map
+
+// serve serves a test's app (closed when the test ends).
+func serve(t *testing.T, a *App) *httptest.Server {
+	srv := httptest.NewServer(a)
+	testApps.Store(srv.URL, a)
+	t.Cleanup(func() { testApps.Delete(srv.URL) })
+	return srv
+}
+
+// owner signs an owner in as the builder does: a link that enters, made
+// through the records' API as the operator (the node's key), opened — and
+// for a login with no account yet, a password set there.
+func (b *browser) owner(email, name string) {
+	b.t.Helper()
+	v, ok := testApps.Load(b.base)
+	if !ok {
+		b.t.Fatalf("owner: no app served at %s (serve it with serve(t, a))", b.base)
+	}
+	a := v.(*App)
+	body := strings.NewReader(`{"login":"` + email + `","enters":true}`)
+	var key string
+	for try := 0; ; try++ {
+		body.Seek(0, io.SeekStart)
+		rq, _ := http.NewRequest(http.MethodPost, b.base+"/api/v1/dd-admin-sign-in-links", body)
+		rq.Header.Set("Content-Type", "application/json")
+		rq.Header.Set("Authorization", "Operator "+a.signer.Sign(ux.Claims{Operator: true, Exp: time.Now().Add(time.Minute).Unix()}))
+		rs, err := http.DefaultClient.Do(rq)
+		if err != nil {
+			b.t.Fatal(err)
+		}
+		out, _ := io.ReadAll(rs.Body)
+		rs.Body.Close()
+		if rs.StatusCode == http.StatusCreated {
+			var made struct {
+				Key string `json:"key"`
+			}
+			json.Unmarshal(out, &made)
+			key = made.Key
+			break
+		}
+		if rs.StatusCode != http.StatusUnprocessableEntity || try > 50 { // the owners are taken a moment after the start
+			b.t.Fatalf("owner %s: the link: %d %s", email, rs.StatusCode, out)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	at := "/admin/enter/" + key
+	code, page, _ := b.get(at)
+	if code == http.StatusSeeOther {
+		return // an account already: signed in
+	}
+	if code != http.StatusOK {
+		b.t.Fatalf("owner %s: the link's page: %d", email, code)
+	}
+	_ = page
+	if code, body, _ := b.post(at, url.Values{"_view": {"admin_enter_sign_up"}, "pw": {"long enough pw"}, "pw_confirm": {"long enough pw"}, "name": {name}}); code != http.StatusSeeOther {
+		b.t.Fatalf("owner %s: setting the password: %d %s", email, code, extractAlert(body))
+	}
 }
 
 func (b *browser) signup(email, name string) string {

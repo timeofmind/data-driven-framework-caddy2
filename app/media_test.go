@@ -128,7 +128,7 @@ func TestMediaPage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(a)
+	srv := serve(t, a)
 	defer srv.Close()
 	defer a.Close()
 	if got := sortedAnchors(a.site.AdminSections()); strings.Join(got, "|") != "Admins /admin/admins|Advanced /admin/services|Media /admin/media|Payment Checkout /admin/checkout|Stats /admin/stats/server|Walks /c/walks" {
@@ -139,7 +139,7 @@ func TestMediaPage(t *testing.T) {
 	if code, _, h := b.get("/admin/media"); code != http.StatusSeeOther || !strings.Contains(h.Get("Location"), "/login") {
 		t.Fatalf("a visitor is sent to sign in: %d %s", code, h.Get("Location"))
 	}
-	b.signup("admin@example.com", "Admin")
+	b.owner("admin@example.com", "Admin")
 	code, body, h := b.get("/admin/media")
 	if code != 200 || !strings.Contains(body, `id="dd-media"`) || !strings.Contains(body, `class="wrap admin-nav"`) || !strings.Contains(body, ">Walks</a>") || !strings.Contains(body, "/_dd/media.") {
 		t.Fatalf("page %d: %s", code, body[:min(len(body), 800)])
@@ -224,12 +224,12 @@ func TestMediaUnavailable(t *testing.T) {
 	dir := servicesFixture(t, true)
 	os.RemoveAll(filepath.Join(dir, "theme"))
 	os.WriteFile(filepath.Join(dir, "pages", "admin-attendances.yaml"), []byte("path: /admin/attendances\ntitle: Attendances admin\naccess: admin\ninterface_views:\n  - {component: table, may: [open, delete], name: list, data: {class: Attendance}, slots: {columns: [note]}}\n"), 0o644)
-	a, srv := newServicesApp(t, dir, nil)
+	a, srv := newServicesApp(t, dir, []byte("0123456789abcdef0123456789abcdef"))
 	if got := sortedAnchors(a.site.AdminSections()); strings.Join(got, "|") != "Admins /admin/admins|Advanced /admin/services|Attendances admin /admin/attendances|Media /admin/media|Payment Checkout /admin/checkout|Stats /admin/stats/server" {
 		t.Fatalf("sections %v", got)
 	}
 	b := newBrowser(t, srv)
-	b.signup("admin@example.com", "Admin")
+	b.owner("admin@example.com", "Admin")
 	code, body, _ := b.get("/admin/media")
 	if code != 200 || !strings.Contains(body, "no media token") || strings.Contains(body, `id="dd-media"`) {
 		t.Fatalf("%d %s", code, body[:min(len(body), 400)])
@@ -257,7 +257,7 @@ func TestCSPAllowsMediaLibrary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(a)
+	srv := serve(t, a)
 	defer func() { srv.Close(); a.Close() }()
 	_, _, h := newBrowser(t, srv).get("/")
 	if csp := h.Get("Content-Security-Policy"); !strings.Contains(csp, "img-src 'self' data: https://media-bucket.s3.us-east-1.amazonaws.com;") {
@@ -282,7 +282,7 @@ func TestMemberPictures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(a)
+	srv := serve(t, a)
 	defer srv.Close()
 	defer a.Close()
 

@@ -45,34 +45,33 @@ const (
 // adminsPath is where the admin package's Admins page is.
 const adminsPath = "/admin/admins"
 
-// invited finds the invitation waiting for a login: an admin added before
-// they had an account.
-func (a *App) invited(ctx context.Context, login string) *runtime.Record {
-	if login == "" {
-		return nil
-	}
+// adminLogin reports whether a login is an admin's (an owner's or one the
+// Admins page added), with an account or not: kept as data by the admin
+// package (DdAdmin).
+func (a *App) adminLogin(ctx context.Context, login string) bool {
 	h, err := a.Reg.Class("DdAdmin")
-	if err != nil {
-		return nil
+	if err != nil || login == "" {
+		return false
 	}
-	r, err := h.First(ctx, runtime.Query{Where: []runtime.Cond{runtime.Eq("login", login)}})
-	if err != nil || !r.Bool("pending") {
-		return nil
-	}
-	return r
+	_, err = h.First(ctx, runtime.Query{Where: []runtime.Cond{runtime.Eq("login", login)}})
+	return err == nil
 }
 
-// joinAdmins makes the account just signed up through an invitation's link
-// the admin the invitation named.
-func (a *App) joinAdmins(ctx context.Context, login string, id int64) {
-	inv := a.invited(ctx, login)
-	if inv == nil {
-		return
+// publicBase is the site's public address, base path included: the server's
+// base_url, or the request's own when it names none.
+func (a *App) publicBase(rq *request) string {
+	base := strings.TrimRight(a.cfg.BaseURL, "/")
+	if base == "" {
+		scheme := "http"
+		if rq.r.TLS != nil || strings.EqualFold(rq.r.Header.Get("X-Forwarded-Proto"), "https") {
+			scheme = "https"
+		}
+		base = scheme + "://" + rq.r.Host
 	}
-	inv.Values["principal_id"], inv.Values["pending"] = id, false
-	if err := a.Reg.MustClass("DdAdmin").Save(ctx, inv); err != nil {
-		a.log.Error("an invited admin could not be made one", "login", login, "error", err)
+	if a.cfg.BasePath != "" && !strings.HasSuffix(base, a.cfg.BasePath) {
+		base += a.cfg.BasePath
 	}
+	return base
 }
 
 // sectionLevel is the level the admin section a path is in asks for: the

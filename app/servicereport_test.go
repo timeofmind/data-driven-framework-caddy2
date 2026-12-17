@@ -25,7 +25,7 @@ func TestServicesReport(t *testing.T) {
 	key := []byte("a-token-key-shared-by-the-nodes")
 	a, srv := newServicesApp(t, dir, key)
 	b := newBrowser(t, srv)
-	b.signup("admin@example.com", "Admin")
+	b.owner("admin@example.com", "Admin")
 	// an owner sets up a service before the app uses it, and gives it its keys
 	ctx := context.Background()
 	a.Reg.AskDue(ctx, time.Now().Add(time.Hour))

@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -39,11 +38,11 @@ func TestPayHookDropsWhatIsNotTheProcessors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(a)
+	srv := serve(t, a)
 	t.Cleanup(func() { srv.Close(); a.Close() })
 	ctx := context.Background()
 	admin := newBrowser(t, srv)
-	admin.signup("admin@example.com", "Admin")
+	admin.owner("admin@example.com", "Admin")
 	const secret = "whsec_test_1"
 	if code, body, _ := admin.post("/admin/checkout", url.Values{"op": {"service"}, "listener": {"pay"}, "s_mode": {"live"},
 		"use_stripe": {"1"}, "s_stripe_secret_key": {"sk_test_x"}, "s_stripe_webhook_secret": {secret}}); code != http.StatusSeeOther {

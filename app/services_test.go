@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/timeofmind/data-driven-framework-go/host"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
 )
 
@@ -108,15 +110,17 @@ func newServicesApp(t *testing.T, dir string, key []byte, admins ...string) (*Ap
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(a)
+	srv := serve(t, a)
 	t.Cleanup(func() { srv.Close(); a.Close() })
 	return a, srv
 }
 
-// An admin link signs the first admin in: with sign-up off, it leads to a
-// sign-up with the login fixed; once the account exists it signs in
-// straight away. A link under another key, or for a login that is not an
-// admin, is refused.
+// The operator's link (the builder's): asked of the app with the node's key,
+// a link that enters — with sign-up off, the first admin sets a password
+// there; once the account exists it signs in straight away. Another key, or
+// a login that is not an admin's, is refused. An admin's own link, made on
+// the Admins page, asks the password, or the first time lets them set one;
+// the public sign-in page refuses an admin.
 func TestAdminLink(t *testing.T) {
 	if os.Getenv("DDF_TEST_MYSQL_DSN") != "" {
 		t.Skip("the routed fixture is SQLite")
@@ -128,64 +132,91 @@ func TestAdminLink(t *testing.T) {
 	if code, _, _ := b.get("/signup"); code != http.StatusNotFound {
 		t.Fatalf("sign-up is off: %d", code)
 	}
-	link := AdminLink(key, "Admin@Example.com", srv.URL, 0)
-	if !strings.HasPrefix(link, srv.URL+"/_dd/admin?token=") {
-		t.Fatalf("link %s", link)
+	ctx := context.Background()
+	link, err := host.EnterLink(ctx, srv.URL, "", key, "Admin@Example.com")
+	if err != nil || !strings.HasPrefix(link, srv.URL+"/admin/enter/") {
+		t.Fatalf("link %s %v", link, err)
 	}
 	path := strings.TrimPrefix(link, srv.URL)
-	code, _, h := b.get(path)
-	if code != http.StatusSeeOther || !strings.HasPrefix(h.Get("Location"), "/signup?") {
-		t.Fatalf("a first admin goes to sign-up: %d %s", code, h.Get("Location"))
+	code, body, _ := b.get(path)
+	if code != http.StatusOK || !strings.Contains(body, `name="pw_confirm"`) || strings.Contains(body, `name="email"`) {
+		t.Fatalf("a first admin sets a password, the login fixed: %d\n%s", code, body)
 	}
-	signupURL := h.Get("Location")
-	q, _ := url.ParseQuery(strings.TrimPrefix(signupURL, "/signup?"))
-	if q.Get("email") != "admin@example.com" || q.Get("_admin") == "" || q.Get("next") != "/admin/services" {
-		t.Fatalf("sign-up query %v", q)
-	}
-	code, body, _ := b.get(signupURL)
-	if code != http.StatusOK || !strings.Contains(body, `name="_admin"`) || !strings.Contains(body, `value="admin@example.com"`) {
-		t.Fatalf("the sign-up form: %d\n%s", code, body)
-	}
-	csrf := csrfRE.FindStringSubmatch(body)
-	if csrf == nil {
-		t.Fatal("no csrf")
-	}
-	// The form's login is ignored: the link's is used.
-	code, body, loc := b.post("/signup", url.Values{"_csrf": {csrf[1]}, "_admin": {q.Get("_admin")}, "next": {"/admin/services"},
-		"email": {"someone-else@example.com"}, "pw": {"long enough pw"}, "password_confirm": {"long enough pw"}, "name": {"First Admin"}})
-	if code != http.StatusSeeOther || loc != "/admin/services" {
+	if code, body, loc := b.post(path, url.Values{"_view": {"admin_enter_sign_up"}, "email": {"someone-else@example.com"}, "pw": {"long enough pw"}, "pw_confirm": {"long enough pw"}, "name": {"First Admin"}}); code != http.StatusSeeOther || loc != "/admin" {
 		t.Fatalf("admin sign-up: %d %s\n%s", code, loc, extractAlert(body))
 	}
 	if code, body, _ := b.get("/admin/services"); code != http.StatusOK || !strings.Contains(body, "Service Configuration") {
 		t.Fatalf("the admin backend: %d\n%s", code, body)
 	}
-	// A second opening signs the account in.
+	// Another link signs the account in as it is opened.
+	link, err = host.EnterLink(ctx, srv.URL, "", key, "admin@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
 	b2 := newBrowser(t, srv)
-	if code, _, h := b2.get(path); code != http.StatusSeeOther || h.Get("Location") != "/admin/services" {
+	if code, _, h := b2.get(strings.TrimPrefix(link, srv.URL)); code != http.StatusSeeOther || h.Get("Location") != "/admin" {
 		t.Fatalf("an existing admin is signed in: %d %s", code, h.Get("Location"))
 	}
 	if code, _, _ := b2.get("/admin/services"); code != http.StatusOK {
 		t.Fatalf("signed in by the link: %d", code)
 	}
-	// The link may say where to land: a path of this app, nothing else.
-	for next, want := range map[string]string{"/admin/admins?x=1": "/admin/admins?x=1", "https://evil.example/": "/admin/services", "//evil.example": "/admin/services"} {
-		if code, _, h := newBrowser(t, srv).get(path + "&next=" + url.QueryEscape(next)); code != http.StatusSeeOther || h.Get("Location") != want {
-			t.Errorf("next=%s: %d %s, want %s", next, code, h.Get("Location"), want)
+	// Refused: another key; a login that is not an admin's; a key that is no link.
+	if _, err := host.EnterLink(ctx, srv.URL, "", []byte("other"), "admin@example.com"); err == nil || !strings.Contains(err.Error(), "401") {
+		t.Fatalf("another key: %v", err)
+	}
+	rq, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/v1/"+host.AdminLinksResource, strings.NewReader(`{"login":"bob@example.com","enters":true}`))
+	rq.Header.Set("Content-Type", "application/json")
+	rq.Header.Set("Authorization", "Operator "+host.OperatorToken(key, time.Minute))
+	if rs, err := http.DefaultClient.Do(rq); err != nil || rs.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("not an admin: %v %v", rs, err)
+	}
+	if code, _, _ := newBrowser(t, srv).get("/admin/enter/1.nonsense.x"); code != http.StatusNotFound {
+		t.Fatalf("no link: %d", code)
+	}
+	// An admin's own link: made on the Admins page; a password set the first
+	// time, asked after.
+	if code, body, _ := b.post("/admin/admins", url.Values{"_view": {"admins_add"}, "login": {"bea@example.com"}, "level": {"1"}}); code != http.StatusSeeOther {
+		t.Fatalf("adding bea: %d %s", code, extractAlert(body))
+	}
+	if code, body, _ := b.post("/admin/admins", url.Values{"_view": {"admin_links_add"}, "login": {"bea@example.com"}, "days": {"30"}}); code != http.StatusSeeOther {
+		t.Fatalf("bea's link: %d %s", code, extractAlert(body))
+	}
+	_, list, _ := b.get("/api/v1/" + host.AdminLinksResource)
+	var links struct {
+		Data []struct {
+			Login, Key string
+			Enters     any
 		}
 	}
-	// Refused: another key, a login that is not an admin, no token.
-	b3 := newBrowser(t, srv)
-	if code, _, _ := b3.get(strings.TrimPrefix(AdminLink([]byte("other"), "admin@example.com", srv.URL, 0), srv.URL)); code != http.StatusForbidden {
-		t.Fatalf("another key: %d", code)
+	json.Unmarshal([]byte(list), &links)
+	own := ""
+	for _, l := range links.Data {
+		if l.Login == "bea@example.com" {
+			own = "/admin/link/" + l.Key
+		}
 	}
-	if code, _, _ := b3.get(strings.TrimPrefix(AdminLink(key, "bob@example.com", srv.URL, 0), srv.URL)); code != http.StatusForbidden {
-		t.Fatalf("not an admin: %d", code)
+	if own == "" {
+		t.Fatalf("bea's link's key: %s", list)
 	}
-	if code, _, _ := b3.get("/_dd/admin"); code != http.StatusForbidden {
-		t.Fatalf("no token: %d", code)
+	bea := newBrowser(t, srv)
+	if code, body, loc := bea.post(own, url.Values{"_view": {"admin_sign_up"}, "pw": {"bea's password"}, "pw_confirm": {"bea's password"}, "name": {"Bea"}}); code != http.StatusSeeOther || loc != "/admin" {
+		t.Fatalf("bea sets her password: %d %s %s", code, loc, extractAlert(body))
 	}
-	if code, _, _ := b3.get("/signup?_admin=nonsense"); code != http.StatusNotFound {
-		t.Fatalf("a bad token does not open sign-up: %d", code)
+	if code, _, _ := bea.get("/admin/media"); code != http.StatusOK {
+		t.Fatalf("bea, joined, at media: %d", code)
+	}
+	again := newBrowser(t, srv)
+	if code, body, _ := again.get(own); code != http.StatusOK || !strings.Contains(body, `name="pw"`) || strings.Contains(body, `name="pw_confirm"`) {
+		t.Fatalf("bea's link asks her password: %d", code)
+	}
+	if code, body, _ := again.post(own, url.Values{"_view": {"admin_sign_in"}, "pw": {"wrong"}}); code == http.StatusSeeOther || !strings.Contains(body, "not this account") {
+		t.Fatalf("a wrong password: %d", code)
+	}
+	if code, _, loc := again.post(own, url.Values{"_view": {"admin_sign_in"}, "pw": {"bea's password"}}); code != http.StatusSeeOther || loc != "/admin" {
+		t.Fatalf("bea signs in through her link: %d %s", code, loc)
+	}
+	if code, _, _ := newBrowser(t, srv).post("/login", url.Values{"_view": {"sign_in"}, "email": {"bea@example.com"}, "pw": {"bea's password"}}); code != http.StatusForbidden {
+		t.Fatalf("an admin at the public sign-in page: %d", code)
 	}
 }
 
@@ -203,7 +234,7 @@ func TestFramedBy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(a)
+	srv := serve(t, a)
 	t.Cleanup(func() { srv.Close(); a.Close() })
 	res, err := http.Get(srv.URL + "/login")
 	if err != nil {
@@ -250,7 +281,7 @@ func TestServiceConfiguration(t *testing.T) {
 	}
 	a.Reg.AskDue(ctx, time.Now().Add(time.Hour))
 	b := newBrowser(t, srv)
-	b.signup("admin@example.com", "Admin")
+	b.owner("admin@example.com", "Admin")
 	var code int
 	var body string
 	for i := 0; i < 100; i++ {

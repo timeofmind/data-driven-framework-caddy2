@@ -102,7 +102,7 @@ func TestPaymentCheckout(t *testing.T) {
 	dir := checkoutFixture(t)
 	a, srv := newServicesApp(t, dir, []byte("a-token-key-shared-by-the-nodes"))
 	b := newBrowser(t, srv)
-	b.signup("admin@example.com", "Admin")
+	b.owner("admin@example.com", "Admin")
 
 	code, body, _ := b.get("/admin/checkout")
 	if code != http.StatusOK {
@@ -197,11 +197,18 @@ func TestPaymentCheckout(t *testing.T) {
 		t.Fatalf("saving the cards keeps the ones ticked as the listener's providers, and the store's currency: %v %v", s, a.Reg.Unconfigured("pay"))
 	}
 	var asked []string
-	stubListener(t, a, "pay", func(m *endpoint.Message) (endpoint.Reply, error) {
-		asked = append(asked, string(m.Kind)+" "+m.Text("action")+" "+m.Text("provider"))
-		return endpoint.Reply{"status": "verified", "name": "Walk Club", "country": "US", "currency": "USD", "currencies": []string{"USD"}, "test": true}, nil
-	})
-	_, body, _ = b.get("/admin/checkout")
+	// The settings saved reopen the listener a moment later, which replaces a
+	// stand-in put there before: stood in again until the page asks it.
+	for try := 0; try < 30 && len(asked) == 0; try++ {
+		stubListener(t, a, "pay", func(m *endpoint.Message) (endpoint.Reply, error) {
+			asked = append(asked, string(m.Kind)+" "+m.Text("action")+" "+m.Text("provider"))
+			return endpoint.Reply{"status": "verified", "name": "Walk Club", "country": "US", "currency": "USD", "currencies": []string{"USD"}, "test": true}, nil
+		})
+		_, body, _ = b.get("/admin/checkout")
+		if len(asked) == 0 {
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
 	if len(asked) != 1 || asked[0] != "ask verify square" {
 		t.Errorf("the listener is asked one thing, whether the processor's keys work: %v", asked)
 	}
@@ -238,7 +245,7 @@ func TestAmazonPayPolicy(t *testing.T) {
 	dir := servicesFixture(t, true)
 	a, srv := newServicesApp(t, dir, []byte("a-token-key-shared-by-the-nodes"))
 	b := newBrowser(t, srv)
-	b.signup("admin@example.com", "Admin")
+	b.owner("admin@example.com", "Admin")
 	if _, sb, _ := b.get("/admin/services"); strings.Contains(sb, `href="/admin/services/pay"`) {
 		t.Errorf("Service Configuration leaves the processors to Payment Checkout:\n%s", sb)
 	}
@@ -312,7 +319,7 @@ interface_views:
 `), 0o644)
 	a, srv := newServicesApp(t, dir, []byte("a-token-key-shared-by-the-nodes"))
 	b := newBrowser(t, srv)
-	b.signup("admin@example.com", "Admin")
+	b.owner("admin@example.com", "Admin")
 	if code, body, loc := b.post("/tickets/new", url.Values{"name": {"Ann"}}); code != http.StatusSeeOther || !strings.HasSuffix(loc, "/cart") {
 		t.Fatalf("buy: %d %s %s", code, loc, extractAlert(body))
 	}
@@ -388,7 +395,7 @@ interface_views:
 `), 0o644)
 	a, srv := newServicesApp(t, dir, []byte("a-token-key-shared-by-the-nodes"))
 	admin := newBrowser(t, srv)
-	admin.signup("admin@example.com", "Admin")
+	admin.owner("admin@example.com", "Admin")
 	if code, body, _ := admin.post("/admin/checkout", url.Values{"op": {"offline"}, "offline_etransfer": {"1"}}); code != http.StatusOK || !strings.Contains(body, "give the email") {
 		t.Fatalf("an e-Transfer needs where it goes: %d %s", code, extractAlert(body))
 	}
@@ -497,7 +504,7 @@ func TestPayHook(t *testing.T) {
 	a, srv := newServicesApp(t, dir, []byte("a-token-key-shared-by-the-nodes"))
 	ctx := context.Background()
 	admin := newBrowser(t, srv)
-	admin.signup("admin@example.com", "Admin")
+	admin.owner("admin@example.com", "Admin")
 	if code, body, _ := admin.post("/admin/checkout", url.Values{"op": {"service"}, "listener": {"pay"}, "use_stripe": {"1"}, "s_stripe_secret_key": {"sk_test_x"}}); code != http.StatusSeeOther {
 		t.Fatalf("stripe ticked: %d %s", code, extractAlert(body))
 	}
@@ -570,7 +577,7 @@ func TestPayHookSecretKept(t *testing.T) {
 	a.cfg.BaseURL = "https://shop.example"
 	ctx := context.Background()
 	admin := newBrowser(t, srv)
-	admin.signup("admin@example.com", "Admin")
+	admin.owner("admin@example.com", "Admin")
 	if code, body, _ := admin.post("/admin/checkout", url.Values{"op": {"service"}, "listener": {"pay"}, "s_mode": {"live"}, "use_stripe": {"1"}, "s_stripe_secret_key": {"sk_test_x"}}); code != http.StatusSeeOther {
 		t.Fatalf("stripe ticked, live: %d %s", code, extractAlert(body))
 	}

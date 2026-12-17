@@ -116,7 +116,7 @@ func TestDNSPage(t *testing.T) {
 `, cf.URL)), 0o644)
 	a, srv := newServicesApp(t, dir, []byte("a-token-key-shared-by-the-nodes"))
 	b := newBrowser(t, srv)
-	b.signup("admin@example.com", "Admin")
+	b.owner("admin@example.com", "Admin")
 
 	a.Reg.AskDue(context.Background(), time.Now().Add(time.Hour))
 	for i := 0; i < 100; i++ {

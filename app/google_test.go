@@ -143,11 +143,11 @@ func TestGooglePage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(a)
+	srv := serve(t, a)
 	t.Cleanup(func() { srv.Close(); a.Close() })
 	ctx := context.Background()
 	owner, bea, visitor := newBrowser(t, srv), newBrowser(t, srv), newBrowser(t, srv)
-	owner.signup("admin@example.com", "Owner")
+	owner.owner("admin@example.com", "Owner")
 	bea.signup("bea@example.com", "Bea")
 
 	// the page: an admin's, under Stats beside Server; not on Service Configuration
@@ -360,7 +360,7 @@ func TestGoogleIsEveryLiveApps(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		srv := httptest.NewServer(a)
+		srv := serve(t, a)
 		t.Cleanup(func() { srv.Close(); a.Close() })
 		return a, srv
 	}
@@ -369,7 +369,7 @@ func TestGoogleIsEveryLiveApps(t *testing.T) {
 		t.Fatalf("the listener a live app is given: %q at %q, %v", a.googleName, a.googlePath, a.googleSettings())
 	}
 	owner := newBrowser(t, srv)
-	owner.signup("admin@example.com", "Owner")
+	owner.owner("admin@example.com", "Owner")
 	code, body, _ := owner.get(googlePath)
 	if code != http.StatusOK || !strings.Contains(body, `href="/_dd/google/connect"`) ||
 		!strings.Contains(body, "DNS is not set up for club.org yet") || !strings.Contains(body, `<a href="/admin/dns">Set up DNS</a>`) {
@@ -382,7 +382,7 @@ func TestGoogleIsEveryLiveApps(t *testing.T) {
 	// no DNS page (an app whose domain is kept elsewhere): nothing to lead to
 	a, srv = open("", false)
 	owner = newBrowser(t, srv)
-	owner.signup("admin@example.com", "Owner")
+	owner.owner("admin@example.com", "Owner")
 	if code, body, _ := owner.get(googlePath); code != http.StatusOK || strings.Contains(body, "Set up DNS") {
 		t.Errorf("the Google page of an app with no DNS page: %d", code)
 	}
@@ -390,7 +390,7 @@ func TestGoogleIsEveryLiveApps(t *testing.T) {
 	// a staging copy
 	a, srv = open("on", true)
 	owner = newBrowser(t, srv)
-	owner.signup("admin@example.com", "Owner")
+	owner.owner("admin@example.com", "Owner")
 	if a.googleName != "" || a.googlePath != "" {
 		t.Fatalf("a staging copy has a google listener: %q", a.googleName)
 	}
@@ -405,7 +405,7 @@ func TestGoogleIsEveryLiveApps(t *testing.T) {
 func TestNoGoogleWithoutTheListener(t *testing.T) {
 	a, srv := newTestApp(t)
 	owner := newBrowser(t, srv)
-	owner.signup("admin@example.com", "Owner")
+	owner.owner("admin@example.com", "Owner")
 	if a.googlePath != "" || a.googleName != "" {
 		t.Fatalf("a Google page at %q", a.googlePath)
 	}
@@ -519,10 +519,10 @@ func TestGoogleRelay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(a)
+	srv := serve(t, a)
 	t.Cleanup(func() { srv.Close(); a.Close() })
 	owner := newBrowser(t, srv)
-	owner.signup("admin@example.com", "Owner")
+	owner.owner("admin@example.com", "Owner")
 
 	_, _, hd := owner.get(googleConnectPath)
 	to, _ := url.Parse(hd.Get("Location"))

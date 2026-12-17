@@ -4,7 +4,6 @@ import (
 	"context"
 	"io"
 	"log/slog"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,10 +27,10 @@ func TestAdminNoticeWhenTheDatabaseRefuses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(a)
+	srv := serve(t, a)
 	t.Cleanup(func() { srv.Close(); a.Close() })
 	owner := newBrowser(t, srv)
-	owner.signup("admin@example.com", "Owner")
+	owner.owner("admin@example.com", "Owner")
 	said := func() bool {
 		_, body, _ := owner.get("/admin/admins")
 		return strings.Contains(body, "Saved changes are not reaching the database")

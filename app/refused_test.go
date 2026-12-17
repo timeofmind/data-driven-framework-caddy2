@@ -6,7 +6,6 @@ import (
 	webux "github.com/timeofmind/data-driven-framework-go/web-ux"
 	"io"
 	"log/slog"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"strings"
@@ -30,7 +29,7 @@ func TestRefusedChangeIsToldToItsBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(a)
+	srv := serve(t, a)
 	t.Cleanup(func() { srv.Close(); a.Close() })
 	ann, bob := newBrowser(t, srv), newBrowser(t, srv)
 	ann.signup("ann@example.com", "Ann")

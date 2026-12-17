@@ -622,7 +622,7 @@ func (a *App) signinAccount(rq *request, p *signinProvider, claims *idClaims, em
 		}
 		return acc, true, nil
 	}
-	if a.admins[email] {
+	if a.adminLogin(ctx, email) {
 		return nil, false, admins // an owner, account or not
 	}
 	acc, err = a.auth.First(ctx, runtime.Query{Where: []runtime.Cond{runtime.Eq(au.Login, email)}})

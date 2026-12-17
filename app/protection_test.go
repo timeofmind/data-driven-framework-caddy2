@@ -5,7 +5,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -33,10 +32,10 @@ func TestBotProtection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(a)
+	srv := serve(t, a)
 	t.Cleanup(func() { srv.Close(); a.Close() })
 	owner, bea := newBrowser(t, srv), newBrowser(t, srv)
-	owner.signup("admin@example.com", "Owner")
+	owner.owner("admin@example.com", "Owner")
 	bea.signup("bea@example.com", "Bea")
 
 	tag := `<script src="/siteprotect/hashcash.js" async></script>`
@@ -71,7 +70,7 @@ func TestBotProtection(t *testing.T) {
 	// without bot_defence: no solver, no page
 	_, psrv := newServicesApp(t, servicesFixture(t, true), []byte("0123456789abcdef0123456789abcdef"))
 	pb := newBrowser(t, psrv)
-	pb.signup("admin@example.com", "Owner")
+	pb.owner("admin@example.com", "Owner")
 	if _, body, _ := pb.get("/"); strings.Contains(body, "hashcash") {
 		t.Fatal("a solver without bot_defence")
 	}

@@ -8,7 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,7 +40,7 @@ func TestMediaFetch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(a)
+	srv := serve(t, a)
 	defer srv.Close()
 	defer a.Close()
 
@@ -60,7 +59,7 @@ func TestMediaFetch(t *testing.T) {
 	})}
 
 	b := newBrowser(t, srv)
-	b.signup("admin@example.com", "Admin")
+	b.owner("admin@example.com", "Admin")
 	_, body, _ := b.get("/admin/media")
 	m := dataCSRF.FindStringSubmatch(body)
 	if m == nil {

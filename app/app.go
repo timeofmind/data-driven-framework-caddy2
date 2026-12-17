@@ -152,7 +152,6 @@ type App struct {
 	site           *webux.Site
 	auth           *runtime.Handle
 	log            *slog.Logger
-	admins         map[string]bool // the owners: the configuration's admin logins
 	// The admin area: its sections with the level each asks for, where the
 	// Admins page is, and the admins kept in the app's data as last read.
 	sections   []ux.Anchor
@@ -264,12 +263,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		key = []byte(randomToken())
 	}
 	a := &App{cfg: cfg, man: man, Model: m, Reg: reg, Pages: pages,
-		log: cfg.Logger, admins: map[string]bool{}, loc: loc, node: node, bg: bg}
-	for _, ad := range cfg.Admins {
-		if ad = strings.ToLower(strings.TrimSpace(ad)); ad != "" {
-			a.admins[ad] = true
-		}
-	}
+		log: cfg.Logger, loc: loc, node: node, bg: bg}
 	a.signer = ux.NewSigner(key)
 	if p, _ := pages.Match(mediaPath); p != nil {
 		cancel()
@@ -451,7 +445,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		}
 	}
 	a.srv = host.NewServer(loaded, node, a.site, a.engine, a.signer, host.ServerOptions{BasePath: cfg.BasePath, SecureCookies: cfg.SecureCookies,
-		FramedBy: cfg.FramedBy, ClientIP: cfg.ClientIP, Unlisted: unlisted, Logger: cfg.Logger})
+		FramedBy: cfg.FramedBy, ClientIP: cfg.ClientIP, Unlisted: unlisted, Owners: cfg.Admins, Logger: cfg.Logger})
 	// What owners chose on the settings pages, as stored: read before the
 	// first request.
 	{
@@ -463,9 +457,6 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	go a.watchSettings()
 	a.Reg.Connections = a.site.LiveConnections
 	go a.startGoogle(a.bg, 2*time.Minute)
-	if a.auth != nil {
-		go a.forgetOldLinks(a.bg) // a link's address held past its time by a node that stopped
-	}
 	if cfg.Staging == "" {
 		a.startPayHooks(a.bg) // a staging copy charges nothing: no processor is told of it
 	}
@@ -525,9 +516,6 @@ func serverRouting(app *host.App, cfg Config) (*routing.Routing, error) {
 	rt, err := app.Routing(true)
 	if err != nil || rt == nil {
 		return rt, err
-	}
-	if err := adminLinkRoute(rt, app.Manifest.Name); err != nil { // an admin's sign-in link goes to its mail listener
-		return nil, err
 	}
 	imageFetchRoute(rt)  // the Media page's pictures from an address are fetched by a listener
 	googleRoute(rt, cfg) // a live app's Stats → Google asks a listener, there to be set up from the page
@@ -589,10 +577,6 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 	switch {
 	case parts[0] == "static" && len(parts) >= 2:
 		a.site.ServeStatic(a.webRequest(rq), strings.Join(parts[1:], "/"))
-	case path == "/_dd/admin" && a.auth != nil:
-		a.wrap(rq, a.adminLink)
-	case path == loginLinkPath && a.auth != nil:
-		a.wrap(rq, a.adminLogin)
 	case strings.HasPrefix(path, signinRoute) && a.auth != nil:
 		a.wrap(rq, func(rq *request) error { return a.signin(rq, strings.TrimPrefix(path, signinRoute)) })
 	case path == mediaAPIPath || strings.HasPrefix(path, mediaAPIPath+"/"):
@@ -625,8 +609,6 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 		a.wrap(rq, a.dnsAdmin)
 	case path == a.signinPath && a.auth != nil:
 		a.wrap(rq, a.signinAdmin)
-	case path == "/signup" && a.auth != nil && a.adminSignup(rq) != "":
-		a.wrap(rq, a.signup) // an admin link's sign-up (until the accounts package has it)
 	case feedPage != nil && a.auth != nil && path == strings.TrimRight(feedPage.Path, "/")+"/feed":
 		a.wrap(rq, a.feedPage)
 	case feedPage != nil && a.auth != nil && strings.HasPrefix(path, strings.TrimRight(feedPage.Path, "/")+"/feed/"):
@@ -870,9 +852,6 @@ func (a *App) principal(rec *runtime.Record) *runtime.Principal {
 	}
 	if g := a.Reg.Principal(context.Background(), rec); g.Admin && (!p.Admin || g.Level < p.Level) {
 		p.Admin, p.Level = true, g.Level // kept as data (the admin package's DdAdmin)
-	}
-	if a.admins[strings.ToLower(rec.String(a.auth.Class.Auth.Login))] {
-		p.Admin, p.Level = true, 0
 	}
 	return p
 }

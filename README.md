@@ -27,8 +27,8 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
 - **Accounts** for the model's `auth` class: sessions and account deletion (a detail
   view's delete on their own record ends every session). The ways in — `/login`,
   `/signup`, `/logout`, `/me`, and where the app routes mail `/forgot` and
-  `/reset/<code>` — are the framework's accounts package's pages; the handler keeps
-  `/signup` only for an admin's link (`_admin`) until owners are data (H3 step 3).
+  `/reset/<code>` — are the framework's accounts package's pages, and admins' links
+  (`/admin/link/<key>`, `/admin/enter/<key>`) the admin package's.
 - **Guests**, when the auth class names a `guest` slot: a visitor who creates a row
   where the class says `access: guests` (a cart) is given a guest row (display "Guest")
   and a session on the spot — by a page's form or by `POST /api/v1/<class>`. Signing up
@@ -180,14 +180,15 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
   server's three sections (with **Sign-in**, **Bot Protection** and **DNS** when the app has them, and **Advanced** at the end of the menu, with **Service Configuration** and the **Data Manager** under it), and the app names its own in `admin.yaml` beside `app.yaml`
   (`sections: [{label, path, level}]`; without it, the app's pages under `/admin/`).
   **Admins** is the framework's admin package's page (`DdAdmin`, taken by every app with
-  accounts): the `admins` of the server's configuration are the owners (level 0, not
-  changed in the app); others are added there by login with a level (1–99, lower is more
-  authority), kept in the app's data, so a change holds on every node with no restart. An
-  account that exists becomes an admin at once; anyone else is invited until they sign up
-  through their sign-in link, and `/login` refuses an admin's account. Admins' sign-in
-  links (`/_dd/login?k=…`, `FrameworkAdminLink`) are being rewritten as the framework's
-  accounts package (H3 of docs/app-features-as-yaml.md): until then no page makes one.
-  `caddy admin-link` remains the operator's way in when nobody has a link yet. A section or page that names a `level`
+  accounts): the `admins` of the server's configuration are the owners, which the
+  handler gives the host (`ServerOptions.Owners`) and the package keeps as `DdAdmin` rows
+  of level 0, not changed in the app; others are added there by login with a level (1–99,
+  lower is more authority), kept in the app's data, so a change holds on every node with
+  no restart. An account that exists when its admin is added is an admin at once; anyone
+  else, an owner too, once they sign in or up through their sign-in link
+  (`/admin/link/<key>`, the package's `DdAdminLink`, made on the Admins page), and
+  `/login` refuses an admin's account. `caddy admin-link` is the operator's way in when
+  nobody has a link yet. A section or page that names a `level`
   is for admins whose own level is lower; an admin changes only admins of less
   authority than their own. See "Admins and their levels" in the framework's
   `docs/interface-model.md`. The layout draws the admin navigation on
@@ -228,11 +229,12 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
   they use their own sign-in links. The server calls a provider over https only, and
   never an address inside its own network.
 - **The admin link** for an app's first admin: `caddy admin-link --token-key FILE
-  --login EMAIL --base-url URL [--ttl 10m]` (or `app.AdminLink`) mints
-  `/_dd/admin?token=…`, signed with the token key and naming one of the `admins`
-  logins; opening it signs that account in, or leads to sign-up with the login fixed —
-  allowed even when sign-up is off — and on to Service Configuration. Good for ten
-  minutes by default, on any node, not single-use.
+  --login EMAIL --base-url URL [--connect URL]` asks the app (at `--connect` when the
+  base URL's host does not reach it) for a `DdAdminLink` that enters, through the
+  records' API as its operator (`Authorization: Operator <token>`, signed with the token
+  key: `host.EnterLink`), and prints `<base-url>/admin/enter/<key>`; opening it signs
+  that admin's account in, or lets a login with no account set its password — allowed
+  even when sign-up is off — and goes on to the admin area. Good for ten minutes.
 - **A JSON API** at `/api/v1/<resource>` for every class, with a generated OpenAPI 3
   document; `read: owner` fields only reach their owner. A record's computed values answer
   with its slots (get, list, create, update; framework v0.50.40) — each whose `when` holds
@@ -333,7 +335,7 @@ example.com {
 		                                              # trusted with all the viewer can do
 		session_ttl    720h
 		uploads        <dir> [25MB]                   # keep originals; per-file limit
-		token_key_file <file>                         # signs form tokens and admin links,
+		token_key_file <file>                         # signs form tokens and the operator's calls,
 		                                              # seals the services' secrets; the
 		                                              # same file on every node
 	}
@@ -354,7 +356,7 @@ The handler answers its pages' paths (the accounts package's among them: sign-in
 sign-up, sign-out, `/me`, and the password reset where the app routes mail — **the
 handler sends no mail itself**), `/signup` for an admin's link, a
 calendar's `/feed`, `/admin/services`, `/admin/checkout`, `/admin/media`, `/admin/admins`, `/admin/specification`, `/static/…`, `/_dd/…` (scripts, `/_dd/pay/…`,
-`/_dd/admin` for an admin link, `/_dd/media/…` for the Media page and members' pictures) and `/api/v1/…`;
+`/_dd/media/…` for the Media page and members' pictures) and `/api/v1/…`;
 everything else falls through to the next handler. A page file may not claim
 `/admin/services` or `/admin/media`.
 
@@ -411,10 +413,6 @@ ascent_m, avg_hr, max_hr`. Readers are pluggable (`importer.Register`).
   membership) may set only its `write: party` fields through the API, and create a row
   for someone else only where the model allows (`party_creates`); others' values for
   those fields are ignored, as in forms. Deletes follow `Registry.Deletable`.
-- `/signup?<login>=…` fills in the login (an invitation's signup link); with a valid
-  admin link token in `_admin` the login is the link's and sign-up is allowed even when
-  off. An admin link is an HMAC of the token key naming the login and its expiry, refused
-  for a login not in `admins`.
 - The services' secrets (`/admin/services`) are sealed with AES-GCM under a key derived
   from `token_key_file` before they are stored, and never shown again; without a token
   key file the save is refused. Rows shared with a team (`access: shared`) are listed and returned to the

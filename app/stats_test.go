@@ -65,11 +65,11 @@ emits:
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(a)
+	srv := serve(t, a)
 	t.Cleanup(func() { srv.Close(); a.Close() })
 	ctx := context.Background()
 	owner, bea := newBrowser(t, srv), newBrowser(t, srv)
-	owner.signup("admin@example.com", "Owner")
+	owner.owner("admin@example.com", "Owner")
 	bea.signup("bea@example.com", "Bea")
 
 	// a node's hour, as the host puts it on the layer: kept by the admin
@@ -164,10 +164,10 @@ func TestNoLogsWithoutALogStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(a)
+	srv := serve(t, a)
 	t.Cleanup(func() { srv.Close(); a.Close() })
 	owner := newBrowser(t, srv)
-	owner.signup("admin@example.com", "Owner")
+	owner.owner("admin@example.com", "Owner")
 	code, body, _ := owner.get(statsServerPath)
 	if code != http.StatusOK || strings.Contains(body, ">Logs</a>") || !strings.Contains(body, "None has ended since") {
 		t.Fatalf("the Server page: %d\n%s", code, body)

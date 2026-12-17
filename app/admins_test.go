@@ -22,7 +22,7 @@ func TestAdminsPage(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "admin.yaml"), []byte("sections:\n  - {label: Walks, path: /c/walks, level: 3}\n"), 0o644)
 	_, srv := newServicesApp(t, dir, []byte("0123456789abcdef0123456789abcdef"))
 	owner, bea, cat := newBrowser(t, srv), newBrowser(t, srv), newBrowser(t, srv)
-	owner.signup("admin@example.com", "Owner")
+	owner.owner("admin@example.com", "Owner")
 	bea.signup("bea@example.com", "Bea")
 	cat.signup("cat@example.com", "Cat")
 
@@ -86,7 +86,7 @@ func TestAdminInvitationNotBySignup(t *testing.T) {
 	os.RemoveAll(filepath.Join(dir, "theme"))
 	_, srv := newServicesApp(t, dir, []byte("0123456789abcdef0123456789abcdef"))
 	owner := newBrowser(t, srv)
-	owner.signup("admin@example.com", "Owner")
+	owner.owner("admin@example.com", "Owner")
 	if code, body, _ := owner.post("/admin/admins", url.Values{"_view": {"admins_add"}, "login": {"gil@example.com"}, "level": {"1"}}); code != http.StatusSeeOther {
 		t.Fatalf("inviting gil: %d\n%s", code, extractAlert(body))
 	}

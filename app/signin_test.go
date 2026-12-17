@@ -88,7 +88,7 @@ func TestSigninProviders(t *testing.T) {
 		os.RemoveAll(filepath.Join(dir, "theme"))
 		_, srv := newServicesApp(t, dir, []byte("0123456789abcdef0123456789abcdef"))
 		owner := newBrowser(t, srv)
-		owner.signup("admin@example.com", "Owner")
+		owner.owner("admin@example.com", "Owner")
 		if code, _, _ := owner.get("/admin/sign-in"); code != http.StatusNotFound {
 			t.Fatalf("the page without the listener: %d", code)
 		}
@@ -110,7 +110,7 @@ func TestSigninProviders(t *testing.T) {
 	a.signinHTTP = http.DefaultClient
 	ctx := context.Background()
 	owner, bea := newBrowser(t, srv), newBrowser(t, srv)
-	owner.signup("admin@example.com", "Owner")
+	owner.owner("admin@example.com", "Owner")
 	bea.signup("bea@example.com", "Bea")
 
 	if code, _, _ := newBrowser(t, srv).get("/_dd/signin/oidc"); code != http.StatusNotFound {
