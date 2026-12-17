@@ -68,6 +68,130 @@ func moveStoredSettings(ctx context.Context, reg *runtime.Registry, tokenKey []b
 	if len(signinRows) > 0 {
 		moveSigninSettings(ctx, reg, h, signinRows, log)
 	}
+	var checkoutRows []*runtime.Record
+	for _, r := range recs {
+		ln := r.String("listener")
+		if l, routed := reg.Routing.Listeners[ln]; ln == "_checkout" || routed && l.Type == "payment" {
+			checkoutRows = append(checkoutRows, r)
+		}
+	}
+	if len(checkoutRows) > 0 {
+		moveCheckoutSettings(ctx, reg, h, checkoutRows, log)
+	}
+}
+
+// moveCheckoutSettings brings what an owner set on the handler's Payment
+// Checkout page — the payment listener's settings (mode, providers, the
+// processors' keys, the opened secrets above) and the store's own, kept
+// under _checkout (country, where it sells and ships, the offline ways and
+// their instructions) — to the commerce package's record (DdShopSettings),
+// and takes the old rows away. A way's own words for the payer (label_<way>,
+// note_<way>) go to its DdPayWay, which the listener's answer then keeps.
+func moveCheckoutSettings(ctx context.Context, reg *runtime.Registry, h *runtime.Handle, rows []*runtime.Record, log *slog.Logger) {
+	c := reg.Model.Class("DdShopSettings")
+	if c == nil {
+		return // no commerce package
+	}
+	rec, err := reg.Single(ctx, "DdShopSettings")
+	if err != nil {
+		log.Warn("Payment Checkout's settings could not be moved", "error", err)
+		return
+	}
+	shop := map[string]string{}
+	enums := func(slot string, list []string) {
+		if s := c.Slot(slot); s != nil && s.EnumObj != nil {
+			var kept []string
+			for _, v := range list {
+				if v = strings.TrimSpace(v); s.EnumObj.HasValue(v) {
+					kept = append(kept, v)
+				}
+			}
+			if len(kept) > 0 {
+				rec.Values[slot] = model.JoinEnums(s.EnumObj, kept)
+			}
+		}
+	}
+	for _, r := range rows {
+		v := r.String("value")
+		if sv := r.String("secret_value"); sv != "" {
+			v = sv
+		}
+		st := r.String("setting")
+		switch {
+		case r.String("listener") == "_checkout":
+			shop[st] = v
+		case st == "providers":
+			enums("providers", strings.Split(v, ","))
+		case st == "default" && c.Slot("default") != nil && c.Slot("default").EnumObj.HasValue(v):
+			rec.Values["default"] = v
+		case st != "default" && c.Slot(st) != nil && v != "":
+			rec.Values[st] = v
+		}
+	}
+	codes := func(s string) []string {
+		return strings.FieldsFunc(strings.ToUpper(s), func(r rune) bool { return r == ',' || r == ' ' || r == ';' || r == '\n' })
+	}
+	if v := strings.ToUpper(shop["country"]); v != "" && c.Slot("country").EnumObj.HasValue(v) {
+		rec.Values["country"] = v
+	}
+	if shop["sells_to"] == "only" {
+		enums("sell_countries", codes(shop["sell_countries"]))
+	}
+	rec.Values["ships"] = shop["ships"] == "1"
+	if shop["ship_to"] == "only" {
+		enums("ship_countries", codes(shop["ship_countries"]))
+	}
+	var offline []string
+	for _, o := range []string{"etransfer", "in_person", "bank", "cheque"} {
+		if shop["offline_"+o] == "1" {
+			offline = append(offline, o)
+		}
+	}
+	enums("offline", offline)
+	for _, k := range []string{"etransfer_to", "etransfer_note", "in_person_note", "bank_details", "cheque_note"} {
+		if shop[k] != "" {
+			rec.Values[k] = shop[k]
+		}
+	}
+	if d := shop["default"]; d != "" && c.Slot("default").EnumObj.HasValue(d) {
+		rec.Values["default"] = d
+	}
+	settings, err := reg.Class("DdShopSettings")
+	if err == nil {
+		err = settings.Save(ctx, rec)
+	}
+	if err != nil {
+		log.Warn("Payment Checkout's settings could not be moved", "error", err)
+		return
+	}
+	if ways, err := reg.Class("DdPayWay"); err == nil {
+		for k, v := range shop {
+			field, name := "", ""
+			switch {
+			case strings.HasPrefix(k, "label_"):
+				field, name = "title", strings.TrimPrefix(k, "label_")
+			case strings.HasPrefix(k, "note_"):
+				field, name = "line", strings.TrimPrefix(k, "note_")
+			}
+			if field == "" || v == "" {
+				continue
+			}
+			found, _ := ways.List(ctx, runtime.Query{Where: []runtime.Cond{runtime.Eq("name", name)}, Limit: 1})
+			w := ways.New(map[string]any{"name": name, "label": name})
+			if len(found) > 0 {
+				w = found[0]
+			}
+			w.Values[field] = v
+			if err := ways.Save(ctx, w); err != nil {
+				log.Warn("a way to pay's words could not be moved", "way", name, "error", err)
+			}
+		}
+	}
+	for _, r := range rows {
+		if err := h.Delete(ctx, r.ID()); err != nil && !errors.Is(err, runtime.ErrNotFound) {
+			log.Warn("a Payment Checkout setting was moved and its old row could not be removed", "setting", r.String("setting"), "error", err)
+		}
+	}
 }
 
 // moveSigninSettings brings the sign-in providers an owner set up on the

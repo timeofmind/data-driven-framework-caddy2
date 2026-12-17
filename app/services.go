@@ -280,7 +280,6 @@ func (a *App) syncSettingsFrom(ctx context.Context, memory bool) {
 	a.settingsMu.Lock()
 	defer a.settingsMu.Unlock()
 	values, _ := storedSettingsFrom(ctx, a.Reg, a.cfg.TokenKey, slog.New(slog.DiscardHandler), memory)
-	a.setCheckoutValues(values[checkoutSettings])
 	a.setGoogleSearchValues(values[googleSearchSettings])
 }
 
@@ -626,4 +625,34 @@ func (a *App) forgetSetting(ctx context.Context, name, setting string) error {
 		return err
 	}
 	return h.Delete(ctx, rec.ID())
+}
+
+// redactFor takes a listener's secrets — its own and its providers' — out of
+// a message about it (a service's answer that repeats the key it was
+// given), so no key reaches a page or the log.
+func (a *App) redactFor(name string, msg string) string {
+	own := map[string]string{}
+	settings := a.Reg.Settings(name)
+	info := infosByType()[a.Reg.Routing.Listeners[name].Type]
+	for _, st := range info.Settings {
+		if st.Secret {
+			own[st.Name] = settings[st.Name]
+		}
+	}
+	for _, np := range info.ProvidersOf(settings) {
+		if np.Provider == nil {
+			continue
+		}
+		for _, st := range np.Provider.Settings {
+			if st.Secret {
+				own[np.Name+"_"+st.Name] = settings[np.Name+"_"+st.Name]
+			}
+		}
+	}
+	for _, v := range own {
+		if len(v) >= 6 {
+			msg = strings.ReplaceAll(msg, v, "(the key you gave)")
+		}
+	}
+	return msg
 }

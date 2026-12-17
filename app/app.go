@@ -151,13 +151,11 @@ type App struct {
 	protectPath string
 	// dnsPath is where the DNS page is ("": the app keeps no zone).
 	dnsPath string
-	// checkoutPath is where Payment Checkout is ("": the app takes no payments).
-	checkoutPath string
-	loc          *time.Location
-	signer       *ux.Signer
-	node         *host.Node
-	srv          *host.Server
-	bg           context.Context // the app's lifetime, for what runs in the background
+	loc     *time.Location
+	signer  *ux.Signer
+	node    *host.Node
+	srv     *host.Server
+	bg      context.Context // the app's lifetime, for what runs in the background
 	// settingsMu: one pass at a time of opening destinations again with the
 	// stored settings (syncSettings).
 	settingsMu sync.Mutex
@@ -171,16 +169,11 @@ type App struct {
 	// the consent bar links (google.go).
 	googlePath, googleName, privacyAt string
 	// waitingPath is where Stats → Waiting saves is (stats.go).
-	waitingPath  string
-	google       *googleState
-	checkoutMu   sync.Mutex
-	checkoutVals map[string]string
+	waitingPath string
+	google      *googleState
 	// the services owners activated on Service Configuration (unused.go)
 	choicesMu sync.Mutex
 	activated map[string]string
-	// payHooks: what each payment listener's processor said of its webhook
-	// to the app (pay.go), as last asked.
-	payHooks payHookState
 }
 
 // New loads the model and pages, connects, brings the database up to date
@@ -263,15 +256,11 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	if p, _ := pages.Match(dnsPath); p != nil && p.Name == "admin-dns" {
 		dnsAt = dnsPath
 	}
-	// Payment Checkout is there when the routing names a payment listener.
+	// Payment Checkout is the commerce package's page, there when the app
+	// takes payments.
 	checkoutAt := ""
-	for _, l := range reg.Routing.Listeners {
-		if isPaymentType(l.Type) {
-			checkoutAt = checkoutPath
-			if p, _ := pages.Match(checkoutPath); p != nil {
-				checkoutAt = checkoutPathTaken // the app's own page there stays the app's
-			}
-		}
+	if p, _ := pages.Match(checkoutPath); p != nil && p.Name == "admin-checkout" {
+		checkoutAt = checkoutPath
 	}
 	// Look & Feel is there when the frame is the framework's (a declared shell: the
 	// style settings are its <html>'s).
@@ -319,7 +308,6 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		return nil, err
 	}
 	a.sections, a.adminsPath, a.protectPath, a.dnsPath = adminSections, adminsAt, protectAt, dnsAt
-	a.checkoutPath = checkoutAt
 	a.statsPath, a.logsPath = statsAt, logsAt
 	a.googlePath = googleAt
 	a.waitingPath = waitingAt
@@ -346,7 +334,6 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		}
 		a.engine.Currency = man.Currency
 	}
-	a.engine.Pay, a.engine.PayPath, a.engine.Shop = a.payOffer, payPath, a.shopValues
 	// how the edge marks a write it challenged: the hosting's hashcash's way,
 	// unless the configuration says another
 	challengeHeader, challengeValue := cfg.BotDefenceHeader, cfg.BotDefenceValue
@@ -402,16 +389,9 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		FramedBy: cfg.FramedBy, ClientIP: cfg.ClientIP, Unlisted: unlisted, Owners: cfg.Admins, Logger: cfg.Logger})
 	// What owners chose on the settings pages, as stored: read before the
 	// first request.
-	{
-		values, _ := storedSettings(ctx, a.Reg, a.cfg.TokenKey, slog.New(slog.DiscardHandler))
-		a.setCheckoutValues(values[checkoutSettings])
-	}
 	go a.watchSettings()
 	a.Reg.Connections = a.site.LiveConnections
 	go a.startGoogle(a.bg, 2*time.Minute)
-	if cfg.Staging == "" {
-		a.startPayHooks(a.bg) // a staging copy charges nothing: no processor is told of it
-	}
 	return a, nil
 }
 
@@ -443,10 +423,6 @@ func stagingLink(staging string) string {
 func (a *App) reopen(ctx context.Context, name string, settings map[string]string) error {
 	if err := a.Reg.Reopen(ctx, name, settings); err != nil {
 		return err
-	}
-	switch typ := a.Reg.Routing.Listeners[name].Type; {
-	case isPaymentType(typ):
-		a.kickPayHooks()
 	}
 	// A template of a class routed to it that is missing or broken is said
 	// now; a change that needs it is parked with the same reason.
@@ -532,12 +508,10 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 		if !a.site.ServeScript(a.webRequest(rq), parts[1]) {
 			http.NotFound(w, r)
 		}
-	case strings.HasPrefix(path, payHookPath):
-		a.payHook(w, r, strings.TrimPrefix(path, payHookPath))
-	case strings.HasPrefix(path, payPath+"/"):
-		a.wrap(rq, func(rq *request) error { return a.pay(rq, strings.TrimPrefix(path, payPath)) })
-	case a.checkoutPath != "" && path == a.checkoutPath:
-		a.wrap(rq, a.checkout)
+	case strings.HasPrefix(path, webux.HookPath):
+		// an outside service's call to a listener (a processor's webhook): the
+		// framework's, onto the routing layer as it came
+		a.site.ServeHook(a.webRequest(rq), strings.TrimPrefix(path, webux.HookPath))
 	case path == statsPath && a.statsPath != "":
 		http.Redirect(w, r, a.url(a.statsPath), http.StatusSeeOther) // the menu's own address: its first page
 	case a.googlePath != "" && path == a.googlePath:
@@ -827,10 +801,6 @@ func origin(u string) string {
 // (value.EmbedURL: YouTube's without its cookies, and Vimeo's).
 const videoHosts = "https://www.youtube-nocookie.com https://player.vimeo.com"
 
-// amazonPayHosts are what Amazon Pay's checkout needs on the page: its
-// script (one host per region) in a frame of its own, and Amazon's pages.
-const amazonPayHosts = "https://static-na.payments-amazon.com https://static-eu.payments-amazon.com https://static-fe.payments-amazon.com https://*.payments-amazon.com https://*.amazon.com https://*.amazon.co.uk https://*.amazon.de https://*.amazon.fr https://*.amazon.it https://*.amazon.es https://*.amazon.co.jp"
-
 // csp is the page's Content Security Policy: the app's own origin alone —
 // pictures also from its image_hosts (the media library's: the media package's policy) —
 // and, while Amazon Pay is a processor in use at the payment listener, live
@@ -854,17 +824,6 @@ func (a *App) cspAlone() string {
 	for _, h := range a.man.ImageHosts {
 		if h = strings.TrimSpace(h); h != "" {
 			img += " " + h
-		}
-	}
-	for _, name := range a.payListenerNames() {
-		if !a.outletOpen(name) || a.payMode(name) != "live" {
-			continue
-		}
-		for _, pv := range a.payProviders(name) {
-			if pv.Kind == "amazonpay" {
-				return "default-src 'self'; " + img + " " + amazonPayHosts + "; style-src 'self'; script-src 'self' " + amazonPayHosts +
-					"; frame-src 'self' " + videoHosts + " " + amazonPayHosts + "; connect-src 'self' " + amazonPayHosts + "; form-action 'self' " + amazonPayHosts + "; frame-ancestors 'none'; base-uri 'none'"
-			}
 		}
 	}
 	return "default-src 'self'; " + img + "; style-src 'self'; script-src 'self'; frame-src 'self' " + videoHosts + "; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"

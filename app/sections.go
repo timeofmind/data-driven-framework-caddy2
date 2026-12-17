@@ -36,6 +36,10 @@ const agentPath = "/admin/agent"
 // a signin listener.
 const signinPath = "/admin/sign-in"
 
+// checkoutPath is the commerce package's page: Payment Checkout, where the app
+// takes payments.
+const checkoutPath = "/admin/checkout"
+
 // AdminSection is one section of the admin area, from admin.yaml. Level,
 // when given, keeps the section to admins whose authority level is lower
 // than it (a lower number is more authority; owners are 0). An entry at

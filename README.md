@@ -119,21 +119,12 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
   database (`--dsn`, or the variable its routing names); nothing is opened or sent. A
   service set up on the page first is then the one the routing names, and what an admin
   gave is not given again in the routing.
-- **Payment Checkout** (`/admin/checkout`, when the routing names a `payment` listener;
-  the framework's `docs/commerce.md`): every processor that listener has (PayPal, Stripe,
-  Mollie, Square, Amazon Pay, Klarna, Razorpay, Mercado Pago) is a card with a tick box,
-  closed until it is ticked; the ones ticked are the listener's providers. The cards
-  are here and not on Service Configuration (which links here). Each processor in use is
-  asked about its account on every visit (`Registry.Ask`, action `verify`: the keys work;
-  Square's location and Stripe's account give their country and currency) and for its
-  webhook (action `ensure_webhook`, on the leader), the store's country, currency (each
-  payment listener's `currency`) and the countries it sells to, shipping (none by default;
-  the countries shipped to and the shipping listeners' cards), the methods' words, and the
-  offline ways to pay (Interac e-Transfer, in person, bank transfer, cheque) with the
-  store's instructions. The store's settings are kept under `_checkout` in
-  `FrameworkServiceSetting`; pages read them as `shop.ships`, `shop.currency`,
-  `shop.country`. An app's own page at that path keeps it; the server's is then at
-  `/admin/_checkout`.
+- **Payment Checkout** (`/admin/checkout`): the framework's commerce package's page over
+  its record `DdShopSettings`, which the payment listener opens with (the framework's
+  `docs/payments-as-package.md`). The handler's page (`checkout.go`) is gone; what owners
+  set there (`_checkout` and the payment listener's rows in `FrameworkServiceSetting`)
+  is moved to the record as a node starts (`settingsmove.go`). A test keeps the record's
+  fields and the listener's own description in step.
 - **The framework's orders**: the framework's `commerce` package, which the server takes
   with the app as every program does (`host.Load`): an app whose model names one of its
   classes (a class that `is_a: ShopItem`) gets the order classes, the cart, order, orders
@@ -144,21 +135,9 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
 - **The host**: what is not a feature — `app.yaml`, the app's loading, the node's start
   (stores, change log, cluster, timers) and sessions — is the framework's (`host`,
   `runtime` sessions); the server calls it (the framework's docs/app-features-as-yaml.md).
-- **The payment step** (`pay.go`): the server takes no payment itself. A form creating a
-  record whose route flows to the payment listener offers one way to pay per processor
-  its owner ticked, with the offline ways the store turned on
-  (`ux.Engine.Pay`); saved, it goes to the payment page `/_dd/pay/<resource>/<id>`, which
-  follows the payment with `pay.js` and sends the payer to the processor. The processor
-  returns the payer to `/_dd/pay/<resource>/<id>/return` (the `return_url` the route's
-  template gives it), where the server records the payment approved with the processor's
-  token for the signed-in payer whose payment it is (never an offline one; the payer can't
-  write a payment's status themselves) — a save the route sends on to be captured — and
-  `/cancel`; where the payer then goes is a path of the app only. A processor's webhook,
-  `POST /_dd/pay/hook/<listener>/<provider>`, is pushed onto the routing layer as it came,
-  with the provider it is for (`Registry.Push`). The app's routing says nothing about
-  webhooks: the framework registers for them from what the payment listener's type says,
-  so the listener reads the call and each payment it names is asked about at once. A
-  processor is told the address when its card is ticked and saved.
+- **The payment step**: the commerce package's pages (`/shop/payments/…`); the
+  handler's `pay.go` is gone. A processor's call, `POST /_dd/hook/<listener>/<provider>`,
+  is the framework's (`webux.ServeHook`), dispatched here until the host takes paths.
 - **Diagrams** (`/admin/diagrams`): the framework's admin
   package's pages (the `uml` directive and `/admin/diagrams/index.json` are gone; the
   builder reads an app's diagrams with `ddframework diagrams`). The page's policy admits
