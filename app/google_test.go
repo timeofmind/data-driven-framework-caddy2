@@ -454,8 +454,9 @@ func TestGoogleVerifiesByDNS(t *testing.T) {
 	t.Cleanup(func() { a.Close() })
 	ctx := context.Background()
 	deadline := time.Now().Add(5 * time.Second)
-	for !a.dnsWorking() && time.Now().Before(deadline) {
-		time.Sleep(20 * time.Millisecond)
+	for turn := 1; a.dnsReached(ctx) == "" && time.Now().Before(deadline); turn++ {
+		a.Reg.AskDue(ctx, time.Now().Add(time.Duration(turn)*time.Hour)) // the dns package looks at the zone
+		time.Sleep(50 * time.Millisecond)
 	}
 	if err := a.setGoogle(ctx, 0, map[string]string{"refresh_token": "the-grant"}); err != nil {
 		t.Fatal(err)
@@ -474,8 +475,13 @@ func TestGoogleVerifiesByDNS(t *testing.T) {
 		}
 		return n
 	}
-	// the proof is placed; Google does not see it yet
-	if st := a.googleVerify(ctx, 0); st.State != "waiting" || st.Method != "DNS_TXT" || !strings.Contains(st.Detail, "could not be found") || proofs() != 1 {
+	// the proof is placed (a record of the dns package's, put in the zone by
+	// its route); Google does not see it yet
+	st := a.googleVerify(ctx, 0)
+	for i := 0; i < 100 && proofs() == 0; i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if st.State != "waiting" || st.Method != "DNS_TXT" || !strings.Contains(st.Detail, "could not be found") || proofs() != 1 {
 		t.Fatalf("the first try: %+v, %d proofs in the zone", st, proofs())
 	}
 	if a.googleSettings()["search_property"] != "" {

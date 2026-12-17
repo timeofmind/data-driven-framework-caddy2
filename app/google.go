@@ -801,22 +801,25 @@ func (a *App) googleSetUp(by int64) {
 // googleZone is the zone the DNS page keeps that the site's domain is in:
 // its listener and its name ("": none, or its token does not work).
 func (a *App) googleZone(host string) (name, zone string) {
-	if a.dns == nil || host == "" {
+	if a.dnsPath == "" || host == "" {
 		return "", ""
 	}
-	for _, n := range dnsListenerNames(a.Reg) {
-		a.dns.mu.Lock()
-		err, known := a.dns.errs[n]
-		a.dns.mu.Unlock()
-		z := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(a.Reg.Settings(n)["zone"]), "."))
-		if !known || err != nil || z == "" {
-			continue
-		}
-		if host == z || strings.HasSuffix(host, "."+z) {
-			return n, z
+	z := strings.ToLower(strings.TrimSuffix(a.dnsReached(context.Background()), "."))
+	if z == "" || (host != z && !strings.HasSuffix(host, "."+z)) {
+		return "", ""
+	}
+	// the zone's listener: the dns package's, the first cloudflare by name
+	var names []string
+	for n, l := range a.Reg.Routing.Listeners {
+		if l.Type == "cloudflare" {
+			names = append(names, n)
 		}
 	}
-	return "", ""
+	sort.Strings(names)
+	if len(names) == 0 {
+		return "", ""
+	}
+	return names[0], z
 }
 
 // googleSearchWant is how the site is to be verified and the Search Console
@@ -916,19 +919,21 @@ func (a *App) googleVerify(ctx context.Context, by int64) googleSearch {
 	}
 	st.Proof = replyText(reply["token"])
 	if method == "DNS_TXT" {
-		name, _ := a.googleZone(identifier)
-		_, recs, err := a.dnsList(ctx, name)
+		// the proof is a record of the zone the dns package keeps: made
+		// there, it is put in the zone by the package's route
+		recs, err := a.Reg.MustClass("DdDnsRecord").List(ctx, runtime.Query{Where: []runtime.Cond{runtime.Eq("type", "TXT")}, Limit: 1000})
 		if err != nil {
 			return fail("The zone's records could not be read", err)
 		}
 		placed := false
 		for _, r := range recs {
-			if r.Type == "TXT" && strings.Trim(r.Content, `"`) == st.Proof {
+			if strings.Trim(r.String("content"), `"`) == st.Proof && !r.Bool("remove") {
 				placed = true
 			}
 		}
 		if !placed {
-			if _, err := a.askDNS(ctx, name, map[string]any{"action": "put", "type": "TXT", "name": "@", "content": st.Proof}); err != nil {
+			h := a.Reg.MustClass("DdDnsRecord")
+			if err := h.Save(ctx, h.New(map[string]any{"type": "TXT", "name": "@", "content": st.Proof})); err != nil {
 				return fail("The proof could not be put in the zone", err)
 			}
 			a.log.Info("Google: put the site's proof in its zone", "zone", identifier, "by", by)

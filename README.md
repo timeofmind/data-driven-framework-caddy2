@@ -102,19 +102,11 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
   (`*` any one part) for a program that writes and can't solve, and removes it to
   protect it again. The opt-outs are kept in the app's data (`DdBotExempt`,
   `dd_bot_exempt`), where the hosting reads them for the app's edge site.
-- **DNS** (`/admin/dns`, with a `cloudflare` listener no class is routed to — a live
-  app's `routing/dns.yaml`): in a live app's menu from the start. Until Cloudflare takes
-  the zone's settings the page says how to set the domain up there (its DNS at
-  Cloudflare, an API token for the zone alone) and asks for the zone and the token
-  itself — Service Configuration's authority, kept sealed in the settings rows,
-  and Cloudflare is asked at once whether it takes them. Then it shows the zone's
-  records as Cloudflare holds them, read on each visit, and adds, edits and deletes
-  them there; the listener's `records` (what the app
-  needs: its mail's SPF and DKIM, its domain's address) are put in place by the leader
-  once the token works (each a question to the zone's listener, `Registry.Ask` with its
-  action: `verify`, `list`, `put`, `delete`, `check`, `fulfil`), each once (`FrameworkDnsAdded`, `dd_dns_added`), so one an admin
-  deleted is offered, not added back. An app's own page at that path keeps it; the
-  server's is then at `/admin/_dns`.
+- **DNS** (`/admin/dns`): the framework's dns package, taken by an app whose routing
+  names a `cloudflare` listener (a live app's `routing/dns.yaml`); in a live app's menu
+  from the start, in a staging copy's only once a zone is reached (its listener is held
+  there). The handler keeps nothing of it; on a node's start it moves the records it
+  once noted it had put in place (`dd_dns_added`) to the package's needs, seen.
 - **Services set up before the app uses them**: on Service Configuration (the admin
   package's `DdServiceSetup`): a kind and a name; it waits, given its settings, until the
   routing names it. `caddy services` (`host.Services`) reports them for the builder.

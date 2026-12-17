@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/timeofmind/data-driven-framework-go/runtime"
 	"github.com/timeofmind/data-driven-framework-go/ux"
 )
 
@@ -21,6 +23,10 @@ import (
 
 // mediaPath is the media package's page (packages/media).
 const mediaPath = "/admin/media"
+
+// dnsPath is the dns package's page: DNS, where the routing names a
+// cloudflare listener.
+const dnsPath = "/admin/dns"
 
 // agentPath is the agent package's page: Sales Agent, where a page has the
 // overlay and the routing names a language model.
@@ -150,4 +156,25 @@ func sortedAnchors(in []ux.Anchor) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// adminSectionShown has the DNS section in a live app's menu from the start:
+// the page is where a zone is set up. A staging copy, which keeps no DNS (its
+// cloudflare listener is held), has it only once a zone is reached.
+func (a *App) adminSectionShown(u string) bool {
+	return a.dnsPath == "" || u != a.dnsPath || a.cfg.Staging == "" || a.dnsReached(context.Background()) != ""
+}
+
+// dnsReached is the zone the dns package last found its token reaches ("":
+// none).
+func (a *App) dnsReached(ctx context.Context) string {
+	h, err := a.Reg.Class("DdDnsZone")
+	if err != nil {
+		return ""
+	}
+	recs, err := h.List(ctx, runtime.Query{Where: []runtime.Cond{runtime.Eq("ok", true)}, Limit: 1})
+	if err != nil || len(recs) == 0 {
+		return ""
+	}
+	return recs[0].String("zone")
 }

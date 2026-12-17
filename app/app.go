@@ -148,12 +148,10 @@ type App struct {
 	adminsPath string
 	// protectPath is where the Bot Protection page is ("": no bot defence).
 	protectPath string
-	// dnsPath is where the DNS page is ("": no zone kept by the server), and
-	// dns what this node knows of the zones.
+	// dnsPath is where the DNS page is ("": the app keeps no zone).
 	dnsPath string
 	// checkoutPath is where Payment Checkout is ("": the app takes no payments).
 	checkoutPath string
-	dns          *dnsState
 	// Sign-in providers (signin.go): where the page is, the providers as
 	// they are set up, their discovery documents; signinHTTP is a test's
 	// client in place of the guarded one.
@@ -242,6 +240,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	}
 	reg := node.Reg
 	moveStoredSettings(ctx, reg, cfg.TokenKey, cfg.Logger)
+	moveDNSAdded(ctx, reg, cfg.Logger)
 	if err := node.Start(ctx); err != nil {
 		node.Close()
 		return nil, err
@@ -270,15 +269,11 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	if cfg.BotDefence != "" {
 		protectAt = protectPath // the bot_protection package's page
 	}
-	// The DNS page is there when the routing names a cloudflare listener no
-	// class is routed to (a live app's zone), and is where the zone is set up.
+	// DNS is the dns package's page, there when the routing names a
+	// cloudflare listener: where the zone is set up.
 	dnsAt := ""
-	if len(dnsListenerNames(reg)) > 0 {
+	if p, _ := pages.Match(dnsPath); p != nil && p.Name == "admin-dns" {
 		dnsAt = dnsPath
-		if p, _ := pages.Match(dnsPath); p != nil {
-			dnsAt = dnsPathTaken // the app's own page there stays the app's
-		}
-		a.dns = &dnsState{errs: map[string]error{}, kick: make(chan struct{}, 1)}
 	}
 	// Payment Checkout is there when the routing names a payment listener.
 	checkoutAt := ""
@@ -430,9 +425,6 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	if cfg.Staging == "" {
 		a.startPayHooks(a.bg) // a staging copy charges nothing: no processor is told of it
 	}
-	if a.dns != nil && cfg.Staging == "" {
-		a.startDNS(a.bg) // a staging copy never touches the live app's DNS
-	}
 	return a, nil
 }
 
@@ -466,8 +458,6 @@ func (a *App) reopen(ctx context.Context, name string, settings map[string]strin
 		return err
 	}
 	switch typ := a.Reg.Routing.Listeners[name].Type; {
-	case typ == cloudflareType:
-		a.kickDNS()
 	case isPaymentType(typ):
 		a.kickPayHooks()
 	}
@@ -567,8 +557,6 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 		http.Redirect(w, r, a.url(a.statsPath), http.StatusSeeOther) // the menu's own address: its first page
 	case a.googlePath != "" && path == a.googlePath:
 		a.wrap(rq, a.googleAdmin)
-	case a.dnsPath != "" && path == a.dnsPath:
-		a.wrap(rq, a.dnsAdmin)
 	case path == a.signinPath && a.auth != nil:
 		a.wrap(rq, a.signinAdmin)
 	case parts[0] == "api" && len(parts) >= 2 && parts[1] == "v1":

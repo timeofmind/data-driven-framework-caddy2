@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 
@@ -95,5 +96,35 @@ func moveAgentSettings(ctx context.Context, reg *runtime.Registry, h *runtime.Ha
 		if err := h.Delete(ctx, r.ID()); err != nil && !errors.Is(err, runtime.ErrNotFound) {
 			log.Warn("a Sales Agent setting was moved and its old row could not be removed", "setting", r.String("setting"), "error", err)
 		}
+	}
+}
+
+// moveDNSAdded brings the records the handler noted it had put in a zone
+// (dd_dns_added: FrameworkDnsAdded, gone) to the dns package's needs, seen:
+// so one an admin deleted since stays deleted rather than added again by the
+// package's first look at the zone. Once, as a node starts; a need already
+// there is left as it is, and the old table is then emptied.
+func moveDNSAdded(ctx context.Context, reg *runtime.Registry, log *slog.Logger) {
+	h, err := reg.Class("DdDnsNeed")
+	if err != nil {
+		return // no dns package
+	}
+	rows, err := reg.QuerySQL(ctx, "SELECT type, name, content FROM dd_dns_added")
+	if err != nil || len(rows) == 0 {
+		return // never kept, or moved
+	}
+	for _, r := range rows {
+		key := fmt.Sprint(r["type"]) + " " + fmt.Sprint(r["name"]) + " " + fmt.Sprint(r["content"])
+		if found, _ := h.List(ctx, runtime.Query{Where: []runtime.Cond{runtime.Eq("key", key)}, Limit: 1}); len(found) > 0 {
+			continue
+		}
+		need := h.New(map[string]any{"key": key, "type": r["type"], "fqdn": r["name"], "content": r["content"], "seen": true})
+		if err := h.Save(ctx, need); err != nil {
+			log.Warn("a DNS record put in place before could not be noted for the dns package", "record", key, "error", err)
+			return
+		}
+	}
+	if _, err := reg.ExecSQL(ctx, "DELETE FROM dd_dns_added"); err != nil {
+		log.Warn("the DNS records noted before were moved and the old table could not be emptied", "error", err)
 	}
 }
