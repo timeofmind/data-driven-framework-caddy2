@@ -20,15 +20,6 @@ import (
 // the routing, replicate with everything else, and need no SQL of their
 // own. They are added to every app's model; the API and the pages don't
 // show them (frameworkClass).
-// hostModel is the handler's own model as a source of the app's: package
-// "host" (schema.HostPackage), which the admin package's Data Manager leaves
-// out as it does its own.
-func hostModel() schema.Source {
-	src := schema.String(frameworkModel)
-	src.Package = schema.HostPackage
-	return src
-}
-
 const frameworkModel = `
 classes:
   FrameworkFeed:
@@ -179,4 +170,13 @@ func noFrameworkViews(site *ux.Site) error {
 		}
 	}
 	return nil
+}
+
+// hostModel is the handler's own model as a source of the app's: package
+// "host" (schema.HostPackage), the framework's own state, not the app's data,
+// which the Data Manager and the diagrams leave out.
+func hostModel() schema.Source {
+	src := schema.String(frameworkModel)
+	src.Package, src.FrameworkOwn = schema.HostPackage, true
+	return src
 }
