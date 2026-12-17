@@ -222,7 +222,7 @@ func TestSigninProviders(t *testing.T) {
 	if code, _, h := bea.get("/me"); code != http.StatusSeeOther || strings.Contains(h.Get("Location"), "/login") {
 		t.Fatalf("the session it had was ended: %d %s", code, h.Get("Location"))
 	}
-	if code, _, _ := newBrowser(t, srv).post("/login", url.Values{"login": {"bea@example.com"}, "password": {"long enough pw"}}); code != http.StatusSeeOther {
+	if code, _, _ := newBrowser(t, srv).post("/login", url.Values{"_view": {"sign_in"}, "email": {"bea@example.com"}, "pw": {"long enough pw"}}); code != http.StatusSeeOther {
 		t.Fatalf("the password no longer works: %d", code)
 	}
 	if code, _, _ := idp.through(t, newBrowser(t, srv), "", map[string]any{"sub": "bea-1", "email": "bea@example.com", "email_verified": true}); code != http.StatusSeeOther {

@@ -264,7 +264,14 @@ func TestServiceConfiguration(t *testing.T) {
 	}
 	row := func(setting string) *runtime.Record {
 		t.Helper()
-		recs, err := a.Reg.MustClass("DdServiceSetting").List(ctx, runtime.Query{Where: []runtime.Cond{runtime.Eq("listener", "copies"), runtime.Eq("setting", setting)}})
+		var recs []*runtime.Record
+		var err error
+		for i := 0; i < 100; i++ { // the settings are taken after the services
+			if recs, err = a.Reg.MustClass("DdServiceSetting").List(ctx, runtime.Query{Where: []runtime.Cond{runtime.Eq("listener", "copies"), runtime.Eq("setting", setting)}}); len(recs) == 1 {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
 		if err != nil || len(recs) != 1 {
 			t.Fatalf("the row of %s: %v %v", setting, recs, err)
 		}

@@ -51,7 +51,7 @@ func TestGuestMintKeepsCSRF(t *testing.T) {
 	// Signing in rotates it (a real change of privilege).
 	ann := newBrowser(t, srv)
 	ann.signup("ann@example.com", "Ann")
-	code, _, _ := b.post("/login", url.Values{"login": {"ann@example.com"}, "password": {"long enough pw"}})
+	code, _, _ := b.post("/login", url.Values{"_view": {"sign_in"}, "email": {"ann@example.com"}, "pw": {"long enough pw"}})
 	if code != 303 {
 		t.Fatalf("login %d", code)
 	}

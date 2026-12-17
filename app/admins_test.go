@@ -71,7 +71,7 @@ func TestAdminsPage(t *testing.T) {
 	}
 	// An admin signs in by a link of their own, not at the public page.
 	fresh := newBrowser(t, srv)
-	if code, _, _ := fresh.post("/login", url.Values{"login": {"bea@example.com"}, "password": {"long enough pw"}}); code != http.StatusForbidden {
+	if code, _, _ := fresh.post("/login", url.Values{"_view": {"sign_in"}, "email": {"bea@example.com"}, "pw": {"long enough pw"}}); code != http.StatusForbidden {
 		t.Fatalf("an admin at the public sign-in page: %d", code)
 	}
 }

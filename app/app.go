@@ -374,9 +374,6 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		cancel()
 		return nil, err
 	}
-	if err := a.resetClassOK(); err != nil {
-		return fail(err)
-	}
 	if c := pages.UploadClass(); c != nil {
 		if len(acceptedFormats(c)) == 0 {
 			return fail(fmt.Errorf("upload: none of %v has a file reader (available: %v)", c.Import.Formats, importerNames()))
@@ -412,8 +409,8 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	guests := webux.GuestPolicy{Display: man.Guests.Display, PerHour: man.Guests.PerHour, WritesPerHour: man.Guests.WritesPerHour, KeepFor: keepFor}
 	a.site, err = webux.New(webux.Options{
 		Engine: a.engine, Name: man.Name, Tagline: man.Tagline, Nav: man.Nav, ThemeDir: man.ThemeDir(), MobileDir: man.MobileDir(), Layout: man.Layout,
-		Signup: a.auth != nil && man.SignupEnabled(), Reset: a.resetEnabled(), Log: cfg.Logger,
-		Upload: a.uploadView, UploadInfo: a.uploadInfo, AdminSections: adminNav(adminSections, specAt, dataAt, statsAt, waitingAt, logsAt, googleAt), AdminNotices: a.adminNotices, AdminSectionShown: a.adminSectionShown,
+		Signup: a.auth != nil && man.SignupEnabled(), Reset: resetOffered(pages), Log: cfg.Logger,
+		Upload: a.uploadView, UploadInfo: a.uploadInfo, AdminSections: adminNav(adminSections, specAt, dataAt, statsAt, waitingAt, logsAt, googleAt), AdminNotices: a.adminNotices, AdminSectionShown: a.adminSectionShown, SigninProviders: a.signinAnchors,
 		Analytics: a.analyticsFor,
 		Meta:      a.headMeta,
 		Principal: a.principal, SessionTTL: cfg.SessionTTL, SecureCookies: cfg.SecureCookies, Guests: guests,
@@ -628,18 +625,8 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 		a.wrap(rq, a.dnsAdmin)
 	case path == a.signinPath && a.auth != nil:
 		a.wrap(rq, a.signinAdmin)
-	case path == "/signup" && a.auth != nil && (a.man.SignupEnabled() || a.adminSignup(rq) != ""):
-		a.wrap(rq, a.signup)
-	case path == "/login" && a.auth != nil:
-		a.wrap(rq, a.login)
-	case path == "/forgot" && a.resetEnabled():
-		a.wrap(rq, a.forgot)
-	case path == "/reset" && a.resetEnabled():
-		a.wrap(rq, a.reset)
-	case path == "/logout" && a.auth != nil:
-		a.wrap(rq, a.logout)
-	case path == "/me" && a.auth != nil:
-		a.wrap(rq, a.me)
+	case path == "/signup" && a.auth != nil && a.adminSignup(rq) != "":
+		a.wrap(rq, a.signup) // an admin link's sign-up (until the accounts package has it)
 	case feedPage != nil && a.auth != nil && path == strings.TrimRight(feedPage.Path, "/")+"/feed":
 		a.wrap(rq, a.feedPage)
 	case feedPage != nil && a.auth != nil && strings.HasPrefix(path, strings.TrimRight(feedPage.Path, "/")+"/feed/"):

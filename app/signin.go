@@ -19,6 +19,8 @@ import (
 
 	"github.com/timeofmind/data-driven-framework-go/layer/flow"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
+	"github.com/timeofmind/data-driven-framework-go/ux"
+	webux "github.com/timeofmind/data-driven-framework-go/web-ux"
 )
 
 // Sign-in providers: people sign in to an app with an account they already
@@ -166,11 +168,25 @@ type signinButton struct{ Name, Label, URL string }
 // signinOffered is the providers a page offers: the ones set up and
 // switched on.
 func (a *App) signinOffered(rq *request, next string) []signinButton {
+	return a.signinButtons(rq.ctx(), next)
+}
+
+// signinAnchors is signinOffered for the framework's sign-in and sign-up
+// forms (webux.Options.SigninProviders), until the providers are a package's.
+func (a *App) signinAnchors(rq *webux.Request, next string) []ux.Anchor {
+	var out []ux.Anchor
+	for _, b := range a.signinButtons(rq.R.Context(), safeNext(next, a.cfg.BasePath)) {
+		out = append(out, ux.Anchor{Label: b.Label, URL: b.URL})
+	}
+	return out
+}
+
+func (a *App) signinButtons(ctx context.Context, next string) []signinButton {
 	if a.signinBlocked() != "" {
 		return nil
 	}
 	var out []signinButton
-	for _, p := range a.signinProviders(rq.ctx()) {
+	for _, p := range a.signinProviders(ctx) {
 		if !p.Enabled || !p.ready() {
 			continue
 		}

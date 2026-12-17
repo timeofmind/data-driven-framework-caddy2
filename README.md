@@ -24,10 +24,11 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
   built (`ux.Engine.Build`) and drawn (`web-ux`); a POST to a page carries out what
   one of its views writes (`ux.Engine.Submit`) after the CSRF check. Paths no page,
   account route or API claims fall through to the next handler.
-- **Accounts** for the model's `auth` class: sign-up, sign-in, sessions, `/me` (the
-  signed-in person's page: their class's `default_for` page), and account deletion
-  (a detail view's delete on their own record ends every session). `/signup` and
-  `/login` take `next` (a path of the site, with or without the base path).
+- **Accounts** for the model's `auth` class: sessions and account deletion (a detail
+  view's delete on their own record ends every session). The ways in — `/login`,
+  `/signup`, `/logout`, `/me`, and where the app routes mail `/forgot` and
+  `/reset/<code>` — are the framework's accounts package's pages; the handler keeps
+  `/signup` only for an admin's link (`_admin`) until owners are data (H3 step 3).
 - **Guests**, when the auth class names a `guest` slot: a visitor who creates a row
   where the class says `access: guests` (a cart) is given a guest row (display "Guest")
   and a session on the spot — by a page's form or by `POST /api/v1/<class>`. Signing up
@@ -349,14 +350,9 @@ for Stats → Google: an owner connects their Google account with it, and it is 
 stored. Its redirect address is the app's own `/_dd/google/callback`. Without them the
 page asks the owner for a client of their own.
 
-The handler answers its pages' paths, `/signup`, `/login`, `/logout`, `/me`, `/forgot`
-and `/reset` (password reset is the app's own: a class of reset codes named by
-`password_reset: {class: …}`, which belongs to the auth class and has `code`, `expires_at`
-and `used_at`. The forgot page saves a record of it — good for `password_reset.expires`,
-an hour — and what becomes of that is the app's routing: a mail listener with a template
-holding `{{.base_url}}/reset?code={{.record.code}}`, or any other way the app sends it and
-words it. **The handler sends no mail itself**; an app with no such class offers no reset.
-The answer never says whether the account exists), a
+The handler answers its pages' paths (the accounts package's among them: sign-in,
+sign-up, sign-out, `/me`, and the password reset where the app routes mail — **the
+handler sends no mail itself**), `/signup` for an admin's link, a
 calendar's `/feed`, `/admin/services`, `/admin/checkout`, `/admin/media`, `/admin/admins`, `/admin/specification`, `/static/…`, `/_dd/…` (scripts, `/_dd/pay/…`,
 `/_dd/admin` for an admin link, `/_dd/media/…` for the Media page and members' pictures) and `/api/v1/…`;
 everything else falls through to the next handler. A page file may not claim
@@ -374,7 +370,6 @@ mobile: mobile                     # default "mobile": templates for a phone (se
 timezone: America/Vancouver        # "today", and the default for imports
 currency: CAD                      # what money is shown in (as: money); none: dollars
 signup: {enabled: true, intro: "Shown above the sign-up form"}
-password_reset: {class: PasswordReset, expires: 1h}   # the app's class of reset codes, and how long one works; left out: no reset
 image_hosts: [https://my-media.s3.us-east-1.amazonaws.com]   # origins pages may load pictures from besides the app's own (the CSP)
 nav: [calendar, walks, routes]     # page names in the main menu
 ```

@@ -10,8 +10,9 @@ import (
 	"github.com/timeofmind/data-driven-framework-go/ux"
 )
 
-// Accounts for the model's auth class: sign-up, sign-in, sign-out, and /me
-// (the signed-in person's page: the auth class's default page).
+// An admin link's sign-up for the model's auth class (the accounts package
+// has sign-in, sign-up, sign-out and /me; an admin's link comes to it with
+// step 3 of H3).
 
 func (a *App) signup(rq *request) error {
 	c := a.auth.Class
@@ -140,72 +141,6 @@ func (a *App) signupProviders(rq *request, admin, next string) []signinButton {
 		return nil
 	}
 	return a.signinOffered(rq, next)
-}
-
-func (a *App) login(rq *request) error {
-	au := a.auth.Class.Auth
-	next := safeNext(rq.r.FormValue("next"), a.cfg.BasePath)
-	msg := ""
-	if rq.r.Method == http.MethodPost {
-		if a.rateLimited(rq, "login", 10, 15*time.Minute) {
-			return errStatus(http.StatusTooManyRequests, "Too many sign-in attempts. Please wait a few minutes.")
-		}
-		rec, err := a.Reg.Authenticate(rq.ctx(), rq.r.PostFormValue("login"), rq.r.PostFormValue("password"))
-		if err == nil && a.principal(rec).Admin {
-			// An admin signs in at their own address (adminlogin.go), not
-			// here. Said only to someone who has the password, so the page
-			// tells nobody else which accounts are admins.
-			a.log.Info("an admin's sign-in at the public page was refused", "id", rec.ID())
-			return errStatus(http.StatusForbidden, "Admins sign in through their own sign-in link, not this page. If you do not have yours, or it has expired, ask another admin for a new one.")
-		}
-		if err == nil {
-			guest := rq.p // the guest this browser was, if any
-			if err := a.startSession(rq, rec.ID(), true); err != nil {
-				return err
-			}
-			// A guest's rows (a cart) come along, whole or not at all. If that
-			// fails the person is signed in all the same; the guest row and
-			// its rows are left as they were, and the failure is logged.
-			if err := a.site.AdoptGuest(rq.ctx(), guest, rec.ID()); err != nil {
-				a.log.Error("adopting a guest's rows failed; signed in without them", "guest", guest.ID, "account", rec.ID(), "error", err)
-			}
-			if next == "" {
-				next = a.url("/")
-			}
-			http.Redirect(rq.w, rq.r, next, http.StatusSeeOther)
-			return nil
-		}
-		if !errors.Is(err, runtime.ErrBadCredentials) {
-			return err
-		}
-		msg = "That " + strings.ToLower(a.auth.Class.Slot(au.Login).EffectiveLabel()) + " and password don't match an account."
-	}
-	label := a.auth.Class.Slot(au.Login).EffectiveLabel()
-	a.site.Render(a.webRequest(rq), "login", "Sign in", map[string]any{"Message": msg, "Next": next, "LoginLabel": label, "Login": rq.r.PostFormValue("login"),
-		"Providers": a.signinOffered(rq, next)})
-	return nil
-}
-
-func (a *App) logout(rq *request) error {
-	if rq.r.Method != http.MethodPost {
-		return errStatus(http.StatusMethodNotAllowed, "Use the sign-out button")
-	}
-	a.endSession(rq)
-	http.Redirect(rq.w, rq.r, a.url("/"), http.StatusSeeOther)
-	return nil
-}
-
-// me goes to the signed-in person's own page.
-func (a *App) me(rq *request) error {
-	if err := a.requireAccount(rq); err != nil {
-		return err
-	}
-	u := a.Pages.RecordURL(a.cfg.BasePath, a.auth.Class.Name, rq.p.ID)
-	if u == "" {
-		return errNotFound
-	}
-	http.Redirect(rq.w, rq.r, u, http.StatusSeeOther)
-	return nil
 }
 
 // safeNext is where to go after signing in or up: a path of this site

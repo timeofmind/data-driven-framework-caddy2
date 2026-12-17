@@ -14,14 +14,12 @@ import (
 	"github.com/timeofmind/data-driven-framework-listeners/mail"
 )
 
-// The password reset: /forgot saves a reset record for an account, which
-// the routing sends to the mail listener — the template from the database
-// when there is one of that name, else the app's file — with a link;
-// /reset?code=… names the account, takes the new password once, and signs
-// the person in. The answer to /forgot never says whether an account exists.
+// The password reset is the accounts package's, where the app routes mail:
+// /forgot makes a reset for the login, mailed (by the mail listener, named by
+// its role) only to an account's, with a link /reset/<code>; the answer is the
+// same either way. The link takes a new password, asked twice, sets it on the
+// account, ends the code and signs the person in.
 func TestPasswordReset(t *testing.T) {
-	// The fixture with a routing that sends resets to a mail listener (the
-	// test captures what it would send).
 	dir := t.TempDir()
 	if err := copyDir(fixtureApp, dir); err != nil {
 		t.Fatal(err)
@@ -30,10 +28,9 @@ func TestPasswordReset(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "routing", "walkclub.yaml"), []byte(`
 listeners:
   db:   {type: sqlite, dsn: `+filepath.Join(dir, "club.db")+`}
-  mail: {type: smtp, host: 127.0.0.1, port: 1, starttls: off, from: club@example.org, template_class: MailTemplate, templates: mail}
+  mail: {type: smtp, host: 127.0.0.1, port: 1, starttls: off, from: club@example.org}
 routes:
   default: {source: db, flows_to: [db]}
-  PasswordReset: {source: db, flows_to: [db, {listener: mail, template: password-reset}]}
 `), 0o644)
 	if os.Getenv("DDF_TEST_MYSQL_DSN") != "" {
 		t.Skip("the routed fixture is SQLite")
@@ -48,24 +45,22 @@ routes:
 	}
 	ann := newBrowser(t, srv)
 	ann.signup("ann@example.com", "Ann")
-	ann.post("/logout", url.Values{"_csrf": {ann.csrf("/c/routes/new")}})
+	ann.post("/logout", url.Values{"_view": {"sign_out"}, "_csrf": {ann.csrf("/c/routes/new")}})
 	if code, body, _ := ann.get("/login"); code != 200 || !strings.Contains(body, `href="/forgot"`) {
 		t.Errorf("the sign-in page offers the forgotten-password link: %d", code)
 	}
 	// An unknown login: the same answer, no mail.
-	code, body, _ := ann.post("/forgot", url.Values{"login": {"nobody@example.com"}})
-	if code != 200 || !strings.Contains(body, "is on its way") {
-		t.Errorf("forgot, unknown: %d %s", code, extractAlert(body))
+	if code, _, loc := ann.post("/forgot", url.Values{"_view": {"forgot"}, "login": {"nobody@example.com"}}); code != 303 || loc != "/forgot/sent" {
+		t.Errorf("forgot, unknown: %d %s", code, loc)
 	}
 	select {
 	case m := <-mails:
 		t.Errorf("a mail for an unknown login: %+v", m)
 	case <-time.After(300 * time.Millisecond):
 	}
-	// The account: a mail with the link, from the app's file template.
-	code, body, _ = ann.post("/forgot", url.Values{"login": {"ann@example.com"}})
-	if code != 200 || !strings.Contains(body, "is on its way") {
-		t.Errorf("forgot: %d %s", code, extractAlert(body))
+	// The account (its login as typed in another case): a mail with the link.
+	if code, _, loc := ann.post("/forgot", url.Values{"_view": {"forgot"}, "login": {"Ann@Example.com"}}); code != 303 || loc != "/forgot/sent" {
+		t.Errorf("forgot: %d %s", code, loc)
 	}
 	var m sent
 	select {
@@ -73,51 +68,33 @@ routes:
 	case <-time.After(3 * time.Second):
 		t.Fatal("no mail")
 	}
-	linkRE := regexp.MustCompile(`/reset\?code=([0-9a-f]{32})`)
+	linkRE := regexp.MustCompile(`/reset/([0-9]+\.[^\s]+)`)
 	codes := linkRE.FindStringSubmatch(m.body)
-	if m.to != "ann@example.com" || !strings.Contains(m.subject, "Reset your Walk Club password") || codes == nil || !strings.Contains(m.body, "Hello Ann") {
+	if m.to != "ann@example.com" || !strings.Contains(m.subject, "Reset your password") || codes == nil {
 		t.Fatalf("the mail: %+v", m)
 	}
-	// The reset page names the account; a mismatch is refused; the new password is set and signs in.
-	code, body, _ = ann.get("/reset?code=" + codes[1])
-	if code != 200 || !strings.Contains(body, "ann@example.com") || !strings.Contains(body, `name="password"`) {
-		t.Errorf("the reset page: %d", code)
+	at := "/reset/" + codes[1]
+	if code, body, _ := ann.get(at); code != 200 || !strings.Contains(body, `name="password"`) || !strings.Contains(body, `name="password_confirm"`) {
+		t.Fatalf("the reset page: %d", code)
 	}
-	tok := ann.csrf("/reset?code=" + codes[1]) // the token comes from the page with the form, not a bare /reset
-	code, body, _ = ann.post("/reset", url.Values{"_csrf": {tok}, "code": {codes[1]}, "password": {"a new password"}, "password_confirm": {"another"}})
-	if code != 200 || !strings.Contains(body, "passwords don") {
+	if code, body, _ := ann.post(at, url.Values{"_view": {"new_password"}, "password": {"a new password"}, "password_confirm": {"another"}}); code == 303 || !strings.Contains(body, "doesn&#39;t match") {
 		t.Errorf("mismatch: %d", code)
 	}
-	code, _, loc := ann.post("/reset", url.Values{"_csrf": {tok}, "code": {codes[1]}, "password": {"a new password"}, "password_confirm": {"a new password"}})
-	if code != 303 || loc == "" {
+	if code, _, loc := ann.post(at, url.Values{"_view": {"new_password"}, "password": {"a new password"}, "password_confirm": {"a new password"}}); code != 303 || loc == "" {
 		t.Fatalf("reset: %d %s", code, loc)
 	}
-	if code, body, _ := ann.get("/me"); code != 303 && !strings.Contains(body, "Ann") {
-		t.Errorf("signed in after the reset: %d", code)
+	if code, _, h := ann.get("/me"); code != 303 || !strings.HasPrefix(h.Get("Location"), "/c/members/") {
+		t.Errorf("signed in after the reset: %d %s", code, h.Get("Location"))
 	}
-	if code, body, _ := ann.get("/reset?code=" + codes[1]); code != 200 || !strings.Contains(body, "not valid any more") {
+	if code, _, _ := newBrowser(t, srv).get(at); code != http.StatusNotFound {
 		t.Errorf("the code spent: %d", code)
 	}
 	ben := newBrowser(t, srv)
-	if code, body, _ := ben.post("/login", url.Values{"login": {"ann@example.com"}, "password": {"long enough pw"}}); code != 200 || !strings.Contains(body, "match an account") {
+	if code, body, _ := ben.post("/login", url.Values{"_view": {"sign_in"}, "email": {"ann@example.com"}, "pw": {"long enough pw"}}); code == 303 || !strings.Contains(body, "match an account") {
 		t.Errorf("the old password: %d", code)
 	}
-	if code, _, loc := ben.post("/login", url.Values{"login": {"ann@example.com"}, "password": {"a new password"}}); code != 303 || loc == "" {
+	if code, _, loc := ben.post("/login", url.Values{"_view": {"sign_in"}, "email": {"ann@example.com"}, "pw": {"a new password"}}); code != 303 || loc == "" {
 		t.Errorf("the new password: %d %s", code, loc)
-	}
-	// A template in the database replaces the file's.
-	tm := a.Reg.MustClass("MailTemplate")
-	if err := tm.Save(context.Background(), tm.New(map[string]any{"name": "password-reset", "to": "{{.member.email}}", "subject": "From the database", "body": "{{.base_url}}/reset?code={{.record.code}} {{fill \"for {who}\"}}", "vars": "who: \"{{.member.name}}\""})); err != nil {
-		t.Fatal(err)
-	}
-	ben.post("/forgot", url.Values{"login": {"ann@example.com"}})
-	select {
-	case m = <-mails:
-	case <-time.After(3 * time.Second):
-		t.Fatal("no mail from the database template")
-	}
-	if m.subject != "From the database" || !strings.Contains(m.body, "for Ann") || !linkRE.MatchString(m.body) {
-		t.Errorf("the database template: %+v", m)
 	}
 }
 
@@ -139,34 +116,17 @@ func copyDir(from, to string) error {
 	})
 }
 
-// The server sends no mail of its own. An app with no reset class offers no
-// reset: nothing on the sign-in page, and no /forgot.
-func TestNoResetWithoutItsClass(t *testing.T) {
-	if os.Getenv("DDF_TEST_MYSQL_DSN") != "" {
-		t.Skip("the routed fixture is SQLite")
-	}
-	dir := t.TempDir()
-	if err := copyDir(fixtureApp, dir); err != nil {
-		t.Fatal(err)
-	}
-	b, _ := os.ReadFile(filepath.Join(dir, "app.yaml"))
-	os.WriteFile(filepath.Join(dir, "app.yaml"), []byte(strings.Replace(string(b), "password_reset: {class: PasswordReset, expires: 1h}\n", "", 1)), 0o644)
-	os.MkdirAll(filepath.Join(dir, "routing"), 0o755)
-	os.WriteFile(filepath.Join(dir, "routing", "walkclub.yaml"), []byte(`
-listeners:
-  db:   {type: sqlite, dsn: `+filepath.Join(dir, "club.db")+`}
-  mail: {type: smtp, host: 127.0.0.1, port: 1, starttls: off, from: club@example.org}
-routes:
-  default: {source: db, flows_to: [db]}
-`), 0o644)
-	_, srv := newTestAppAt(t, dir)
+// An app that routes no mail offers no reset: nothing on the sign-in page,
+// and no /forgot.
+func TestNoResetWithoutMail(t *testing.T) {
+	_, srv := newTestApp(t)
 	br := newBrowser(t, srv)
 	if code, body, _ := br.get("/login"); code != 200 || strings.Contains(body, `href="/forgot"`) {
 		t.Errorf("the sign-in page offers a reset the app does not have: %d", code)
 	}
-	for _, path := range []string{"/forgot", "/reset?code=0123456789abcdef0123"} {
+	for _, path := range []string{"/forgot", "/reset/1.abc.def"} {
 		if code, _, _ := br.get(path); code != http.StatusNotFound {
-			t.Errorf("%s without a reset class: %d", path, code)
+			t.Errorf("%s without mail: %d", path, code)
 		}
 	}
 }

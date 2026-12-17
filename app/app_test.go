@@ -43,7 +43,8 @@ func newTestAppAt(t *testing.T, dir string) (*App, *httptest.Server) {
 	cfg := Config{
 		AppDir: dir, Driver: "sqlite", DSN: filepath.Join(t.TempDir(), "app.db"),
 		Admins: []string{"admin@example.com"}, UploadDir: t.TempDir(),
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+		TokenKey: []byte("0123456789abcdef0123456789abcdef"), // every node has one: tokens and secrets need it
 	}
 	if dsn := os.Getenv("DDF_TEST_MYSQL_DSN"); dsn != "" {
 		cfg.Driver, cfg.DSN = "mysql", dsn
@@ -121,7 +122,7 @@ func (b *browser) post(path string, form url.Values) (int, string, string) {
 
 func (b *browser) signup(email, name string) string {
 	b.t.Helper()
-	code, body, loc := b.post("/signup", url.Values{"email": {email}, "pw": {"long enough pw"}, "password_confirm": {"long enough pw"}, "name": {name}})
+	code, body, loc := b.post("/signup", url.Values{"_view": {"sign_up"}, "email": {email}, "pw": {"long enough pw"}, "pw_confirm": {"long enough pw"}, "name": {name}})
 	if code != http.StatusSeeOther {
 		b.t.Fatalf("signup %s: %d\n%s", email, code, extractAlert(body))
 	}
@@ -188,7 +189,11 @@ func TestAccountsAccessAndForms(t *testing.T) {
 		t.Fatalf("profile: %d, hidden login leaked: %v", code, strings.Contains(body, "ann@example.com"))
 	}
 	other := newBrowser(t, srv)
-	code, body, _ := other.post("/signup", url.Values{"email": {"ann@example.com"}, "pw": {"long enough pw"}, "password_confirm": {"long enough pw"}, "name": {"X"}})
+	// the password is asked twice (confirm: true)
+	if code, body, _ := other.post("/signup", url.Values{"_view": {"sign_up"}, "email": {"cy@example.com"}, "pw": {"long enough pw"}, "pw_confirm": {"another pw!"}, "name": {"Cy"}}); code == http.StatusSeeOther || !strings.Contains(body, "doesn&#39;t match the") {
+		t.Fatalf("a sign-up whose passwords differ: %d %s", code, extractAlert(body))
+	}
+	code, body, _ := other.post("/signup", url.Values{"_view": {"sign_up"}, "email": {"ann@example.com"}, "pw": {"long enough pw"}, "pw_confirm": {"long enough pw"}, "name": {"X"}})
 	if code != 200 || !strings.Contains(body, "already has an account") {
 		t.Fatalf("duplicate signup: %d %s", code, extractAlert(body))
 	}
@@ -242,15 +247,15 @@ func TestAccountsAccessAndForms(t *testing.T) {
 		t.Error("trigger did not update the linked route")
 	}
 
-	ann.post("/logout", url.Values{"_csrf": {ann.csrf("/c/routes/new")}})
+	ann.post("/logout", url.Values{"_view": {"sign_out"}, "_csrf": {ann.csrf("/c/routes/new")}})
 	if code, _, h := ann.get("/c/routes/new"); code != 303 || !strings.HasPrefix(h.Get("Location"), "/login") {
 		t.Errorf("signed-out create should redirect to login: %d", code)
 	}
-	code, _, loc := ann.post("/login", url.Values{"login": {"ANN@example.com"}, "password": {"long enough pw"}, "next": {"/calendar"}})
+	code, _, loc := ann.post("/login", url.Values{"_view": {"sign_in"}, "email": {"ANN@example.com"}, "pw": {"long enough pw"}, "next": {"/calendar"}})
 	if code != 303 || loc != "/calendar" {
 		t.Fatalf("login: %d %q", code, loc)
 	}
-	if code, body, _ := ann.post("/login", url.Values{"login": {"ann@example.com"}, "password": {"wrong"}}); code != 200 || !strings.Contains(body, "match an account") {
+	if code, body, _ := ann.post("/login", url.Values{"_view": {"sign_in"}, "email": {"ann@example.com"}, "pw": {"wrong"}}); code != 200 || !strings.Contains(body, "match an account") {
 		t.Errorf("bad password: %d", code)
 	}
 }

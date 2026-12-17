@@ -166,7 +166,7 @@ func TestMobileFallback(t *testing.T) {
 	srv := mobileApp(t, map[string]string{"iv-text.html": `{{define "iv-text"}}<p id="phone-text"></p>{{end}}`})
 	_, desk := uaGet(t, srv, "/login", uaDesktop)
 	resp, body := uaGet(t, srv, "/login", uaPhone)
-	if resp.StatusCode != http.StatusOK || len(body) != len(desk) || strings.Contains(body, phoneMark) {
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, `id="phone-text"`) || strings.Contains(desk, `id="phone-text"`) || strings.Contains(body, phoneMark) {
 		t.Errorf("a mobile with one view's template: status %d, %d bytes (desktop %d)", resp.StatusCode, len(body), len(desk))
 	}
 }

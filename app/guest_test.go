@@ -59,7 +59,7 @@ func TestGuests(t *testing.T) {
 
 	// Signing up turns the guest into the account: same row, route kept,
 	// landing where asked.
-	code, body, loc := vis.post("/signup", url.Values{"email": {"gwen@example.com"}, "pw": {"long enough pw"}, "password_confirm": {"long enough pw"}, "name": {"Gwen"}, "next": {"/c/routes"}})
+	code, body, loc := vis.post("/signup", url.Values{"_view": {"sign_up"}, "email": {"gwen@example.com"}, "pw": {"long enough pw"}, "pw_confirm": {"long enough pw"}, "name": {"Gwen"}, "next": {"/c/routes"}})
 	if code != 303 || loc != "/c/routes" {
 		t.Fatalf("guest signup: %d %q %s", code, loc, extractAlert(body))
 	}
@@ -86,7 +86,7 @@ func TestGuests(t *testing.T) {
 	if n, _ := members.Count(t.Context(), runtime.Query{}); n != 3 {
 		t.Errorf("%d members with a second guest; want 3", n)
 	}
-	if code, _, loc := g2.post("/login", url.Values{"login": {"ann@example.com"}, "password": {"long enough pw"}, "next": {"/c/routes"}}); code != 303 || loc != "/c/routes" {
+	if code, _, loc := g2.post("/login", url.Values{"_view": {"sign_in"}, "email": {"ann@example.com"}, "pw": {"long enough pw"}, "next": {"/c/routes"}}); code != 303 || loc != "/c/routes" {
 		t.Fatalf("guest login: %d %s", code, loc)
 	}
 	if code, body, _ := g2.get(d2); code != 200 || !strings.Contains(body, "Ann") {
