@@ -181,12 +181,8 @@ type App struct {
 	// the consent bar links (google.go).
 	googlePath, googleName, privacyAt string
 	// waitingPath is where Stats → Waiting saves is (stats.go).
-	waitingPath string
-	google      *googleState
-	// agentPath is where Sales Agent is ("": the app has no support window).
-	agentPath    string
-	agentMu      sync.Mutex
-	agentVals    map[string]string
+	waitingPath  string
+	google       *googleState
 	checkoutMu   sync.Mutex
 	checkoutVals map[string]string
 	// the services owners activated on Service Configuration (unused.go)
@@ -294,24 +290,11 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 			}
 		}
 	}
-	// Sales Agent is there when a page carries the support window and the routing
-	// names a language model to answer it.
 	// Look & Feel is there when the frame is the framework's (a declared shell: the
 	// style settings are its <html>'s).
 	lookAt := ""
 	if man.Layout != nil {
 		lookAt = lookPath // the admin package's page
-	}
-	agentAt := ""
-	if len(agentPages(pages)) > 0 {
-		for _, l := range reg.Routing.Listeners {
-			if l.Type == "llm" {
-				agentAt = agentPath
-				if p, _ := pages.Match(agentPath); p != nil {
-					agentAt = agentPathTaken // the app's own page there stays the app's
-				}
-			}
-		}
 	}
 	// The Data Manager is in every app's admin area, under Advanced: the
 	// admin package's pages.
@@ -343,6 +326,10 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	if p, _ := pages.Match(mediaPath); p != nil && p.Name == "admin-media" {
 		mediaAt = mediaPath // the media package's page: the hosting gives the library
 	}
+	agentAt := "" // the agent package's page, where a page has the overlay
+	if p, _ := pages.Match(agentPath); p != nil && p.Name == "admin-agent" {
+		agentAt = agentPath
+	}
 	adminSections, err := loadAdminSections(cfg.AppDir, pages, mediaAt, adminsAt, specAt, signinAt, protectAt, dnsAt, checkoutAt, agentAt, lookAt, dataAt, statsAt, waitingAt, logsAt, googleAt)
 	if err != nil {
 		cancel()
@@ -350,7 +337,6 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	}
 	a.sections, a.adminsPath, a.signinPath, a.protectPath, a.dnsPath = adminSections, adminsAt, signinAt, protectAt, dnsAt
 	a.checkoutPath = checkoutAt
-	a.agentPath = agentAt
 	a.statsPath, a.logsPath = statsAt, logsAt
 	a.googlePath = googleAt
 	a.waitingPath = waitingAt
@@ -437,9 +423,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	{
 		values, _ := storedSettings(ctx, a.Reg, a.cfg.TokenKey, slog.New(slog.DiscardHandler))
 		a.setCheckoutValues(values[checkoutSettings])
-		a.setAgentValues(values[agentSettings])
 	}
-	a.Reg.Compose = a.composeAgent
 	go a.watchSettings()
 	a.Reg.Connections = a.site.LiveConnections
 	go a.startGoogle(a.bg, 2*time.Minute)
@@ -579,8 +563,6 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 		a.wrap(rq, func(rq *request) error { return a.pay(rq, strings.TrimPrefix(path, payPath)) })
 	case a.checkoutPath != "" && path == a.checkoutPath:
 		a.wrap(rq, a.checkout)
-	case a.agentPath != "" && path == a.agentPath:
-		a.wrap(rq, a.agent)
 	case path == statsPath && a.statsPath != "":
 		http.Redirect(w, r, a.url(a.statsPath), http.StatusSeeOther) // the menu's own address: its first page
 	case a.googlePath != "" && path == a.googlePath:

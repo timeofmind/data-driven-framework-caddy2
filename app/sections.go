@@ -22,6 +22,10 @@ import (
 // mediaPath is the media package's page (packages/media).
 const mediaPath = "/admin/media"
 
+// agentPath is the agent package's page: Sales Agent, where a page has the
+// overlay and the routing names a language model.
+const agentPath = "/admin/agent"
+
 // AdminSection is one section of the admin area, from admin.yaml. Level,
 // when given, keeps the section to admins whose authority level is lower
 // than it (a lower number is more authority; owners are 0). An entry at
@@ -49,7 +53,7 @@ func loadAdminSections(dir string, pages *ux.Site, mediaAt, adminsAt, specAt, si
 	if checkoutAt != "" { // the routing names a payment listener
 		out = append(out, ux.Anchor{Label: "Payment Checkout", URL: checkoutAt, Level: servicesLevel})
 	}
-	if agentAt != "" { // a page carries the support window
+	if agentAt != "" { // the agent package's page
 		out = append(out, ux.Anchor{Label: "Sales Agent", URL: agentAt, Level: servicesLevel})
 	}
 	if lookAt != "" { // the frame is the framework's: its look is the owner's to turn

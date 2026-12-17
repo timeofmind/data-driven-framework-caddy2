@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/timeofmind/data-driven-framework-go/model"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
 )
 
@@ -26,9 +27,13 @@ func moveStoredSettings(ctx context.Context, reg *runtime.Registry, tokenKey []b
 	if err != nil {
 		return
 	}
+	agent := map[string]string{}
+	var agentRows []*runtime.Record
 	for _, r := range recs {
 		ln, st, v := r.String("listener"), r.String("setting"), r.String("value")
 		switch {
+		case ln == "_agent":
+			agent[st], agentRows = v, append(agentRows, r)
 		case ln == "_services":
 			moved := h.New(map[string]any{"listener": st, "setting": "type", "value": v})
 			if err := h.Save(ctx, moved); err != nil && !strings.Contains(strings.ToLower(err.Error()), "unique") {
@@ -48,6 +53,47 @@ func moveStoredSettings(ctx context.Context, reg *runtime.Registry, tokenKey []b
 			if err := h.Save(ctx, r); err != nil {
 				log.Error("a stored secret could not be moved", "listener", ln, "setting", st, "error", err)
 			}
+		}
+	}
+	if len(agentRows) > 0 {
+		moveAgentSettings(ctx, reg, h, agent, agentRows, log)
+	}
+}
+
+// moveAgentSettings brings what an owner chose on the handler's Sales Agent
+// page (the settings of _agent: enabled, pages, guidance, classes) to the
+// agent package's record (DdAgent), and takes the old rows away. A page or a
+// kind of record no longer offered is left out.
+func moveAgentSettings(ctx context.Context, reg *runtime.Registry, h *runtime.Handle, old map[string]string, rows []*runtime.Record, log *slog.Logger) {
+	c := reg.Model.Class("DdAgent")
+	if c == nil {
+		return // no agent package: the app has no language model now
+	}
+	rec, err := reg.Single(ctx, "DdAgent")
+	if err != nil {
+		log.Warn("the Sales Agent's settings could not be moved", "error", err)
+		return
+	}
+	rec.Values["enabled"] = old["enabled"] == "on"
+	if old["guidance"] != "" {
+		rec.Values["guidance"] = old["guidance"]
+	}
+	for slot, from := range map[string]string{"pages": "pages", "knows": "classes"} {
+		if s := c.Slot(slot); s != nil && old[from] != "" {
+			rec.Values[slot] = model.JoinEnums(s.EnumObj, []string{old[from]})
+		}
+	}
+	agent, err := reg.Class("DdAgent")
+	if err == nil {
+		err = agent.Save(ctx, rec)
+	}
+	if err != nil {
+		log.Warn("the Sales Agent's settings could not be moved", "error", err)
+		return
+	}
+	for _, r := range rows {
+		if err := h.Delete(ctx, r.ID()); err != nil && !errors.Is(err, runtime.ErrNotFound) {
+			log.Warn("a Sales Agent setting was moved and its old row could not be removed", "setting", r.String("setting"), "error", err)
 		}
 	}
 }

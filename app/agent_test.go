@@ -2,23 +2,98 @@ package app
 
 import (
 	"context"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/timeofmind/data-driven-framework-go/runtime"
 	"github.com/timeofmind/data-driven-framework-listeners/llm"
 )
 
-// The Sales Agent: off until its owner turns it on, on the pages they choose;
-// and what it is told beside the app's own template — the owner's guidance and
-// the records of the kinds they ticked, which are only ever what a visitor
-// not signed in could read.
+// The Sales Agent, the agent package's: off until its owner turns it on, then
+// on the pages they tick (the overlay's when reads its record); and what it is
+// told beside the app's own template — the owner's guidance and the records
+// of the kinds they ticked, read as a visitor not signed in reads them — is
+// the app's template's to say (.single, .visible).
 func TestSalesAgent(t *testing.T) {
 	if os.Getenv("DDF_TEST_MYSQL_DSN") != "" {
 		t.Skip("the routed fixture is SQLite")
 	}
+	dir := agentFixture(t)
+	a, srv := newTestAppAt(t, dir)
+	if got := strings.Join(sortedAnchors(a.site.AdminSections()), "|"); !strings.Contains(got, "Sales Agent /admin/agent") {
+		t.Fatalf("an app with the overlay and a language model has Sales Agent: %s", got)
+	}
+	b := newBrowser(t, srv)
+	b.signup("vis@example.org", "Vis")
+	overlay := func(path string) bool {
+		st, body, _ := b.get(path)
+		if st != 200 {
+			t.Fatalf("%s: %d", path, st)
+		}
+		return strings.Contains(body, `id="dd-overlay"`)
+	}
+	if overlay("/calendar") {
+		t.Error("the agent is off until its owner turns it on")
+	}
+	// the owner turns it on, on the calendar alone, and tells it what it knows
+	own := newBrowser(t, srv)
+	own.owner("admin@example.com", "Admin")
+	code, body, _ := own.get("/admin/agent")
+	if code != 200 || !strings.Contains(body, `name="pages" value="calendar"`) || strings.Contains(body, `name="pages" value="upload"`) || !strings.Contains(body, `name="knows" value="Jersey"`) {
+		t.Fatalf("the Sales Agent page %d: %s", code, body[:min(len(body), 3000)])
+	}
+	if code, body, _ = own.post("/admin/agent", url.Values{"_view": {"agent_settings"}, "enabled": {"1"}, "pages": {"calendar"},
+		"guidance": {"Only talk about jerseys. Be brief."}, "knows": {"Jersey", "Member", "Question"}}); code != http.StatusSeeOther {
+		t.Fatalf("saving it: %d %s", code, extractAlert(body))
+	}
+	if !overlay("/calendar") || overlay("/c/walks") {
+		t.Error("on the calendar alone")
+	}
+
+	ctx := context.Background()
+	jerseys, members, questions := a.Reg.MustClass("Jersey"), a.Reg.MustClass("Member"), a.Reg.MustClass("Question")
+	if err := jerseys.Save(ctx, jerseys.New(map[string]any{"name": "Herons home", "price_cents": 3800, "sizes": "S, M, L"})); err != nil {
+		t.Fatal(err)
+	}
+	ann := members.New(map[string]any{"email": "ann@example.com", "pw": "longenough1", "name": "Ann"})
+	if err := members.Save(ctx, ann); err != nil {
+		t.Fatal(err)
+	}
+	var system string
+	endpointOf[*llm.Asker](t, a, "support").Call = func(ctx context.Context, p *llm.Provider, req *llm.Request) (*llm.Response, error) {
+		system = req.System
+		return &llm.Response{Text: "Yes, in S, M and L.", Model: "claude-test"}, nil
+	}
+	q := questions.New(map[string]any{"member_id": ann.ID(), "question": "Do you have the Herons jersey?"})
+	if err := questions.Save(ctx, q); err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(5 * time.Second); system == "" && time.Now().Before(end); {
+		time.Sleep(20 * time.Millisecond)
+	}
+	for _, want := range []string{"You are the club's desk.", "<owner_guidance>\nOnly talk about jerseys. Be brief.", "Herons home", "Price: $38.00", "Sizes: S, M, L"} {
+		if !strings.Contains(system, want) {
+			t.Errorf("the agent was not told %q:\n%s", want, system)
+		}
+	}
+	for _, not := range []string{"ann@example.com", "3800", "Do you have"} {
+		if strings.Contains(system, not) {
+			t.Errorf("the agent was told %q, which no visitor may read (or is not a record for it):\n%s", not, system)
+		}
+	}
+}
+
+// agentFixture is the walk club with a support window over every page but the
+// upload page, a language model to answer it, and the agent package told it
+// may give the agent jerseys, members and questions.
+func agentFixture(t *testing.T) string {
 	dir := t.TempDir()
 	if err := copyDir(fixtureApp, dir); err != nil {
 		t.Fatal(err)
@@ -50,6 +125,8 @@ classes:
       belongs_to:
         - {target: Member, via: member_id, on_delete: cascade}
 `), 0o644)
+	app, _ := os.ReadFile(filepath.Join(dir, "app.yaml"))
+	os.WriteFile(filepath.Join(dir, "app.yaml"), append(app, []byte("uses: [{agent: {knows: [Jersey, Member, Question]}}]\n")...), 0o644)
 	os.MkdirAll(filepath.Join(dir, "routing"), 0o755)
 	os.WriteFile(filepath.Join(dir, "routing", "walkclub.yaml"), []byte(`
 listeners:
@@ -60,72 +137,64 @@ routes:
   Question: {source: db, flows_to: [db, {listener: support, when: "status == 'queued'", template: support}]}
 `), 0o644)
 	os.MkdirAll(filepath.Join(dir, "llm"), 0o755)
-	os.WriteFile(filepath.Join(dir, "llm", "support.yaml"), []byte("system: \"You are the club's desk.\"\nprompt: \"<question>{{.record.question}}</question>\"\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "llm", "support.yaml"), []byte(`system: |-
+  You are the club's desk.{{with .single.DdAgent.guidance}}
+
+  The site's owner describes your role as follows:
+  <owner_guidance>
+  {{.}}
+  </owner_guidance>{{end}}{{range enums .single.DdAgent.knows}}{{$k := call $.visible . 40}}{{if $k.rows}}
+
+  {{$k.label}}{{if $k.more}} (the first {{len $k.rows}}){{end}}:{{range $k.rows}}
+  - {{.title}}{{range .values}}; {{.label}}: {{cut .text 240}}{{end}}{{end}}{{end}}{{end}}
+prompt: "<question>{{.record.question}}</question>"
+`), 0o644)
+	gate := `single.DdAgent.enabled == true and (single.DdAgent.pages == null or has(single.DdAgent.pages, page.name))`
 	os.WriteFile(filepath.Join(dir, "pages", "_support.yaml"), []byte(`
 shared: true
 place: overlay
+except: [upload]
 interface_views:
-  - {component: thread, name: conversation, data: {class: Question, where: "member_id == viewer.id"}, slots: {text: question, reply: response}, when: "viewer != null"}
-  - {type: form, name: ask, creates: Question, fields: [question]}
+  - {component: thread, name: conversation, data: {class: Question, where: "member_id == viewer.id"}, slots: {text: question, reply: response}, when: "viewer != null and `+gate+`"}
+  - {type: form, name: ask, creates: Question, fields: [question], when: "`+gate+`"}
 `), 0o644)
-	a, srv := newTestAppAt(t, dir)
-	if a.agentPath == "" {
-		t.Fatal("an app with the support window and an llm listener has Sales Agent")
+	return dir
+}
+
+// What an owner chose on the handler's Sales Agent page, kept as the settings
+// of _agent, is the agent package's record once a node starts: the pages and
+// kinds still offered, the guidance; the old rows gone.
+func TestSalesAgentSettingsMoved(t *testing.T) {
+	if os.Getenv("DDF_TEST_MYSQL_DSN") != "" {
+		t.Skip("the routed fixture is SQLite")
 	}
-	b := newBrowser(t, srv)
-	b.signup("vis@example.org", "Vis")
-	home := func() string {
-		st, body, _ := b.get("/calendar")
-		if st != 200 {
-			t.Fatalf("/calendar: %d", st)
-		}
-		return body
-	}
-	// The window is the page files' (place: overlay). Whether the agent is on,
-	// and on which pages, is to be the agent package's to say in its pages
-	// (docs/app-features-as-yaml.md, H4): the server no longer hides it.
-	if !strings.Contains(home(), `id="dd-overlay"`) {
-		t.Error("the window over the page is drawn")
-	}
-	// what it may read: only what a visitor not signed in could
-	offered := strings.Join(a.agentClassNames(), ",")
-	if !strings.Contains(offered, "Jersey") || strings.Contains(offered, "Question") || strings.Contains(offered, "Member") {
-		t.Errorf("offered: %s", offered)
-	}
-	// never chosen, and no Faq class: nothing; chosen none stays none
-	if got := a.agentChosenClasses(); len(got) != 0 {
-		t.Errorf("never chosen: %v", got)
-	}
+	dir := agentFixture(t)
+	cfg := Config{AppDir: dir, Driver: "sqlite", DSN: filepath.Join(t.TempDir(), "app.db"), Admins: []string{"admin@example.com"},
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), TokenKey: []byte("0123456789abcdef0123456789abcdef")}
 	ctx := context.Background()
-	jerseys, members, questions := a.Reg.MustClass("Jersey"), a.Reg.MustClass("Member"), a.Reg.MustClass("Question")
-	if err := jerseys.Save(ctx, jerseys.New(map[string]any{"name": "Herons home", "price_cents": 3800, "sizes": "S, M, L"})); err != nil {
+	a, err := New(ctx, cfg)
+	if err != nil {
 		t.Fatal(err)
 	}
-	ann := members.New(map[string]any{"email": "ann@example.com", "pw": "longenough1", "name": "Ann"})
-	if err := members.Save(ctx, ann); err != nil {
-		t.Fatal(err)
-	}
-	a.setAgentValues(map[string]string{"enabled": "on", "guidance": "Only talk about jerseys. Be brief.", "classes": "Jersey,Member,Question"})
-	var system string
-	endpointOf[*llm.Asker](t, a, "support").Call = func(ctx context.Context, p *llm.Provider, req *llm.Request) (*llm.Response, error) {
-		system = req.System
-		return &llm.Response{Text: "Yes, in S, M and L.", Model: "claude-test"}, nil
-	}
-	q := questions.New(map[string]any{"member_id": ann.ID(), "question": "Do you have the Herons jersey?"})
-	if err := questions.Save(ctx, q); err != nil {
-		t.Fatal(err)
-	}
-	for end := time.Now().Add(5 * time.Second); system == "" && time.Now().Before(end); {
-		time.Sleep(20 * time.Millisecond)
-	}
-	for _, want := range []string{"You are the club's desk.", "<owner_guidance>\nOnly talk about jerseys. Be brief.", "Herons home", "Price: $38.00", "Sizes: S, M, L"} {
-		if !strings.Contains(system, want) {
-			t.Errorf("the agent was not told %q:\n%s", want, system)
+	for k, v := range map[string]string{"enabled": "on", "pages": "calendar,gone", "guidance": "Be brief.", "classes": "Jersey,Gone"} {
+		if _, err := a.Reg.ExecSQL(ctx, "INSERT INTO dd_service_settings (listener, setting, value, secret) VALUES ('_agent', ?, ?, 0)", k, v); err != nil {
+			t.Fatal(err)
 		}
 	}
-	for _, not := range []string{"ann@example.com", "3800", "Do you have"} {
-		if strings.Contains(system, not) {
-			t.Errorf("the agent was told %q, which no visitor may read (or is not a record for it):\n%s", not, system)
-		}
+	a.Close()
+	a2, err := New(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a2.Close()
+	rec, err := a2.Reg.Single(ctx, "DdAgent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rec.Bool("enabled") || rec.String("pages") != "calendar" || rec.String("guidance") != "Be brief." || rec.String("knows") != "Jersey" {
+		t.Fatalf("moved: %v", rec.Values)
+	}
+	if left, _ := a2.Reg.MustClass("DdServiceSetting").ListSource(ctx, runtime.Query{Where: []runtime.Cond{runtime.Eq("listener", "_agent")}}); len(left) != 0 {
+		t.Errorf("the old rows are there still: %d", len(left))
 	}
 }
