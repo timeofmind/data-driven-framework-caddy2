@@ -211,8 +211,8 @@ func TestAdminLink(t *testing.T) {
 	if code, body, loc := bea.post(own, url.Values{"_view": {"admin_sign_up"}, "pw": {"bea's password"}, "pw_confirm": {"bea's password"}, "name": {"Bea"}}); code != http.StatusSeeOther || loc != "/admin" {
 		t.Fatalf("bea sets her password: %d %s %s", code, loc, extractAlert(body))
 	}
-	if code, _, _ := bea.get("/admin/media"); code != http.StatusOK {
-		t.Fatalf("bea, joined, at media: %d", code)
+	if code, _, _ := bea.get("/admin/stats/server"); code != http.StatusOK {
+		t.Fatalf("bea, joined, at the server's figures: %d", code)
 	}
 	again := newBrowser(t, srv)
 	if code, body, _ := again.get(own); code != http.StatusOK || !strings.Contains(body, `name="pw"`) || strings.Contains(body, `name="pw_confirm"`) {

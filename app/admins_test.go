@@ -26,7 +26,7 @@ func TestAdminsPage(t *testing.T) {
 	bea.signup("bea@example.com", "Bea")
 	cat.signup("cat@example.com", "Cat")
 
-	for _, p := range []string{"/admin/admins", "/admin/services", "/admin/media", "/c/walks"} {
+	for _, p := range []string{"/admin/admins", "/admin/services", "/admin/stats/server", "/c/walks"} {
 		if code, _, _ := bea.get(p); code != http.StatusForbidden && code != http.StatusSeeOther {
 			t.Fatalf("a member at %s: %d", p, code)
 		}
@@ -42,7 +42,7 @@ func TestAdminsPage(t *testing.T) {
 	if code, body := add(owner, "bea@example.com", "1"); code != http.StatusSeeOther {
 		t.Fatalf("adding bea: %d\n%s", code, extractAlert(body))
 	}
-	for _, p := range []string{"/admin/admins", "/admin/services", "/admin/media", "/c/walks"} {
+	for _, p := range []string{"/admin/admins", "/admin/services", "/admin/stats/server", "/c/walks"} {
 		if code, _, _ := bea.get(p); code != http.StatusOK {
 			t.Fatalf("a level-1 admin at %s: %d", p, code)
 		}
@@ -54,8 +54,8 @@ func TestAdminsPage(t *testing.T) {
 	if code, body := add(bea, "cat@example.com", "3"); code != http.StatusSeeOther {
 		t.Fatalf("bea adding cat: %d\n%s", code, extractAlert(body))
 	}
-	if code, _, _ := cat.get("/admin/media"); code != http.StatusOK {
-		t.Fatalf("cat at media: %d", code)
+	if code, _, _ := cat.get("/admin/stats/server"); code != http.StatusOK {
+		t.Fatalf("cat at the server's figures: %d", code)
 	}
 	if code, _, _ := cat.get("/admin/services"); code == http.StatusOK {
 		t.Fatalf("cat, level 3, at services: %d", code)
@@ -92,7 +92,7 @@ func TestAdminInvitationNotBySignup(t *testing.T) {
 	}
 	someone := newBrowser(t, srv)
 	someone.signup("gil@example.com", "Not Gil")
-	if code, _, _ := someone.get("/admin/media"); code != http.StatusForbidden {
+	if code, _, _ := someone.get("/admin/stats/server"); code != http.StatusForbidden {
 		t.Fatalf("an account made by plain sign-up with an invited login: %d", code)
 	}
 }

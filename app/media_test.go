@@ -4,17 +4,22 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/timeofmind/data-driven-framework-go/expr"
+	"image"
+	"image/png"
 	"io"
 	"log/slog"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/timeofmind/data-driven-framework-listeners/imagefetch"
 )
 
 // fakeMedia is dd-media and the bucket's slot endpoint for the page's calls.
@@ -25,6 +30,7 @@ type fakeMedia struct {
 	fields      []map[string]string
 	completed   []string
 	deleted     []string
+	patched     []map[string]any
 }
 
 func newFakeMedia(t *testing.T) *fakeMedia {
@@ -70,6 +76,11 @@ func newFakeMedia(t *testing.T) *fakeMedia {
 		case r.Method == "GET" && r.URL.Path == "/v1/media":
 			json.NewEncoder(w).Encode(map[string]any{"media": []map[string]any{{"media_id": "med_t1", "url": "https://media.test/apps/a/app_1/t1-logo.png", "filename": "logo.png", "content_type": "image/png", "size": 9}},
 				"usage": map[string]any{"files": 1, "bytes": 9, "max_files": 2000, "max_bytes": 5368709120}, "filter": r.URL.Query().Get("type")})
+		case r.Method == "PATCH":
+			var req map[string]any
+			json.NewDecoder(r.Body).Decode(&req)
+			f.patched = append(f.patched, req)
+			json.NewEncoder(w).Encode(map[string]any{"media_id": "med_t1", "alt": req["alt"], "title": req["title"]})
 		case r.Method == "DELETE":
 			f.deleted = append(f.deleted, r.URL.Path)
 			io.WriteString(w, `{"media_id":"med_t1","status":"deleted"}`)
@@ -110,41 +121,71 @@ func (b *browser) call(method, path, body, csrf string, hdr map[string]string) (
 	return resp.StatusCode, string(rb)
 }
 
-// The Media page is the admin area's; its calls reach dd-media with the
-// node's token, a file is streamed to the slot and completed, and the
-// admin navigation lists the server's sections and the app's (admin.yaml).
-func TestMediaPage(t *testing.T) {
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// mediaApp is an app on a node the hosting gives a media library: the media
+// package, its listener speaking to the fake dd-media.
+func mediaApp(t *testing.T, f *fakeMedia) (*App, *httptest.Server) {
+	t.Helper()
 	if os.Getenv("DDF_TEST_MYSQL_DSN") != "" {
 		t.Skip("the routed fixture is SQLite")
 	}
-	f := newFakeMedia(t)
+	t.Setenv("DD_MEDIA_URL", f.srv.URL)
+	t.Setenv("DD_MEDIA_TOKEN", "dmt_node")
+	t.Setenv("DD_MEDIA_PUBLIC", "https://media.test")
 	dir := servicesFixture(t, true)
-	os.RemoveAll(filepath.Join(dir, "theme")) // the built-in layout: the fixture's theme has its own frame
-	os.WriteFile(filepath.Join(dir, "admin.yaml"), []byte("sections:\n  - {label: Walks, path: /c/walks}\n"), 0o644)
+	os.RemoveAll(filepath.Join(dir, "theme")) // the built-in layout
 	cfg := Config{AppDir: dir, Driver: "sqlite", DSN: filepath.Join(dir, "club.db"), Admins: []string{"admin@example.com"},
-		TokenKey: []byte("0123456789abcdef0123456789abcdef"), Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		MediaURL: f.srv.URL, MediaToken: "dmt_node"}
+		TokenKey: []byte("0123456789abcdef0123456789abcdef"), Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Media: true}
 	a, err := New(context.Background(), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := serve(t, a)
-	defer srv.Close()
-	defer a.Close()
-	if got := sortedAnchors(a.site.AdminSections()); strings.Join(got, "|") != "Admins /admin/admins|Advanced /admin/services|Media /admin/media|Payment Checkout /admin/checkout|Stats /admin/stats/server|Walks /c/walks" {
+	t.Cleanup(func() { srv.Close(); a.Close() })
+	return a, srv
+}
+
+// until reads the record again until ok holds of it: about ten seconds.
+func until(t *testing.T, b *browser, path string, ok func(map[string]any) bool) map[string]any {
+	t.Helper()
+	var rec map[string]any
+	for i := 0; i < 100; i++ {
+		code, body := b.call("GET", path, "", "", nil)
+		rec = map[string]any{}
+		json.Unmarshal([]byte(body), &rec)
+		if code == 200 && ok(rec) {
+			return rec
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("%s: never came: %v", path, rec)
+	return nil
+}
+
+// The media package on a node with the library: its page in the admin
+// area, the library's host in the pages' policy, and a file sent the way
+// the page's script sends it — a record made through the records' API, its
+// slot answered by the library, the file posted straight to the bucket (the
+// node never sees it), the record told it is sent and then published.
+func TestMediaPage(t *testing.T) {
+	f := newFakeMedia(t)
+	a, srv := mediaApp(t, f)
+	if got := sortedAnchors(a.site.AdminSections()); !strings.Contains(strings.Join(got, "|"), "Media /admin/media") {
 		t.Fatalf("sections %v", got)
 	}
-
 	b := newBrowser(t, srv)
 	if code, _, h := b.get("/admin/media"); code != http.StatusSeeOther || !strings.Contains(h.Get("Location"), "/login") {
 		t.Fatalf("a visitor is sent to sign in: %d %s", code, h.Get("Location"))
 	}
 	b.owner("admin@example.com", "Admin")
 	code, body, h := b.get("/admin/media")
-	if code != 200 || !strings.Contains(body, `id="dd-media"`) || !strings.Contains(body, `class="wrap admin-nav"`) || !strings.Contains(body, ">Walks</a>") || !strings.Contains(body, "/_dd/media.") {
-		t.Fatalf("page %d: %s", code, body[:min(len(body), 800)])
+	if code != 200 || !strings.Contains(body, "data-dd-upload") || !strings.Contains(body, "/_dd/upload.") || !strings.Contains(body, `"resource":"/api/v1/dd-media-uploads"`) {
+		t.Fatalf("page %d: %s", code, body[:min(len(body), 1500)])
 	}
-	if csp := h.Get("Content-Security-Policy"); !strings.Contains(csp, "img-src 'self' data: https:") {
+	if csp := h.Get("Content-Security-Policy"); !strings.Contains(csp, "https://media.test") || !strings.Contains(csp, "connect-src 'self' https://media.test") {
 		t.Fatalf("csp %s", csp)
 	}
 	m := dataCSRF.FindStringSubmatch(body)
@@ -152,233 +193,135 @@ func TestMediaPage(t *testing.T) {
 		t.Fatal("no CSRF token on the page")
 	}
 	csrf := m[1]
-	// the services page carries the same nav
-	if _, body, _ = b.get("/admin/services"); !strings.Contains(body, ">Media</a>") || !strings.Contains(body, ">Walks</a>") {
-		t.Fatal("the services page has no admin nav")
-	}
 
-	// the library, as dd-media lists it
-	code, body = b.call("GET", "/_dd/media?type=image", "", "", nil)
-	if code != 200 || !strings.Contains(body, `"med_t1"`) || !strings.Contains(body, `"filter":"image"`) {
-		t.Fatalf("list %d %s", code, body)
-	}
-	// a slot: dd-media's, with an upload token in place of the presigned POST
-	code, body = b.call("POST", "/_dd/media/slot", `{"filename":"logo.png","content_type":"image/png","size":9}`, csrf, nil)
+	code, body = b.call("POST", "/api/v1/dd-media-uploads", `{"filename":"logo.png","content_type":"image/png","size":9,"alt":"Our logo"}`, csrf, nil)
 	if code != 201 {
-		t.Fatalf("slot %d %s", code, body)
+		t.Fatalf("create %d %s", code, body)
 	}
-	var slot struct {
-		MediaID string `json:"media_id"`
-		Token   string `json:"upload_token"`
+	var made struct{ ID int64 }
+	json.Unmarshal([]byte(body), &made)
+	path := "/api/v1/dd-media-uploads/" + strconv.FormatInt(made.ID, 10)
+	rec := until(t, b, path, func(r map[string]any) bool { return r["lib_upload_url"] != nil })
+	if rec["lib_status"] != "waiting" || f.slots[0]["login"] != "admin@example.com" || f.slots[0]["alt"] != "Our logo" {
+		t.Fatalf("the slot: %v %v", rec, f.slots)
 	}
-	json.Unmarshal([]byte(body), &slot)
-	if slot.MediaID != "med_t1" || slot.Token == "" || strings.Contains(body, "policy") || f.slots[0]["login"] != "Admin" {
-		t.Fatalf("slot %s (login %v)", body, f.slots[0]["login"])
+	var fields map[string]string
+	switch v := rec["lib_upload_fields"].(type) {
+	case string:
+		json.Unmarshal([]byte(v), &fields)
+	case map[string]any:
+		fields = map[string]string{}
+		for k, x := range v {
+			fields[k], _ = x.(string)
+		}
 	}
-	// the file, streamed on to the bucket with the slot's fields
-	req, _ := http.NewRequest("POST", srv.URL+"/_dd/media/med_t1/upload?name=logo.png", bytes.NewReader([]byte("PNG-bytes")))
-	req.Header.Set("X-CSRF-Token", csrf)
-	req.Header.Set("Content-Type", "image/png")
-	req.Header.Set("X-Media-Slot", slot.Token)
-	resp, err := b.c.Do(req)
-	if err != nil {
-		t.Fatal(err)
+	if fields["key"] != "incoming/med_t1" {
+		t.Fatalf("the slot's fields: %v", rec["lib_upload_fields"])
 	}
-	rb, _ := io.ReadAll(resp.Body)
+	// the browser's post, straight to the bucket
+	var form bytes.Buffer
+	mw := multipart.NewWriter(&form)
+	for k, v := range fields {
+		mw.WriteField(k, v)
+	}
+	fw, _ := mw.CreateFormFile("file", "logo.png")
+	fw.Write([]byte("PNG-bytes"))
+	mw.Close()
+	resp, err := http.Post(rec["lib_upload_url"].(string), mw.FormDataContentType(), &form)
+	if err != nil || resp.StatusCode != 204 {
+		t.Fatalf("the bucket: %v %v", resp, err)
+	}
 	resp.Body.Close()
-	if resp.StatusCode != 200 || len(f.uploaded) != 1 || string(f.uploaded[0]) != "PNG-bytes" || f.fields[0]["policy"] != "p" || f.fields[0]["key"] != "incoming/med_t1" {
-		t.Fatalf("upload %d %s: %v %v", resp.StatusCode, rb, f.uploaded, f.fields)
+	if code, body = b.call("PATCH", path, `{"uploaded":true}`, csrf, nil); code != 200 {
+		t.Fatalf("done %d %s", code, body)
 	}
-	// another file's token is refused
-	if code, _ = b.call("POST", "/_dd/media/med_other/upload", "x", csrf, map[string]string{"X-Media-Slot": slot.Token, "Content-Type": "image/png"}); code != 400 {
-		t.Fatalf("another file's token: %d", code)
+	rec = until(t, b, path, func(r map[string]any) bool { return r["lib_published_at"] != nil })
+	if rec["lib_url"] != "https://media.test/apps/a/app_1/t1-logo.png" || len(f.completed) != 1 {
+		t.Fatalf("published: %v %v", rec, f.completed)
 	}
-	// the completion and a delete, relayed
-	code, body = b.call("POST", "/_dd/media/med_t1/complete", "", csrf, nil)
-	if code != 200 || !strings.Contains(body, `"ready"`) || len(f.completed) != 1 {
-		t.Fatalf("complete %d %s", code, body)
-	}
-	if code, _ = b.call("DELETE", "/_dd/media/med_t1", "", csrf, nil); code != 200 || len(f.deleted) != 1 {
-		t.Fatalf("delete %d", code)
-	}
-	// without the CSRF token, or as a member, nothing
-	if code, _ = b.call("DELETE", "/_dd/media/med_t1", "", "", nil); code != 403 {
-		t.Fatalf("no csrf: %d", code)
-	}
+	// a member's picture: theirs alone, a picture only
 	b2 := newBrowser(t, srv)
 	b2.signup("member@example.com", "Member")
-	if code, _ = b2.call("GET", "/_dd/media", "", "", nil); code != 403 {
-		t.Fatalf("member: %d", code)
-	}
 	if code, _, _ = b2.get("/admin/media"); code != 403 {
 		t.Fatalf("member page: %d", code)
 	}
+	_, mbody, _ := b2.get("/")
+	mcsrf := dataCSRF.FindStringSubmatch(mbody)
+	if mcsrf == nil {
+		t.Fatal("no CSRF token for the member")
+	}
+	if code, body = b2.call("POST", "/api/v1/dd-media-uploads", `{"filename":"menu.pdf","content_type":"application/pdf","size":9}`, mcsrf[1], nil); code != 422 || !strings.Contains(body, "Only a picture") {
+		t.Fatalf("a member's PDF: %d %s", code, body)
+	}
+	if code, body = b2.call("POST", "/api/v1/dd-media-uploads", `{"filename":"me.png","content_type":"image/png","size":9}`, mcsrf[1], nil); code != 201 {
+		t.Fatalf("a member's picture: %d %s", code, body)
+	}
+	if code, _ = b2.call("GET", path, "", "", nil); code != 404 {
+		t.Fatalf("another's upload: %d", code)
+	}
+	if code, _ = b2.call("GET", "/api/v1/dd-media-items", "", "", nil); code != 403 {
+		t.Fatalf("the library is the admins': %d", code)
+	}
 }
 
-// Without a token the page says the library is not available, and the
-// sections fall back to the app's pages under /admin/.
-func TestMediaUnavailable(t *testing.T) {
-	if os.Getenv("DDF_TEST_MYSQL_DSN") != "" {
-		t.Skip("the routed fixture is SQLite")
-	}
-	dir := servicesFixture(t, true)
-	os.RemoveAll(filepath.Join(dir, "theme"))
-	os.WriteFile(filepath.Join(dir, "pages", "admin-attendances.yaml"), []byte("path: /admin/attendances\ntitle: Attendances admin\naccess: admin\ninterface_views:\n  - {component: table, may: [open, delete], name: list, data: {class: Attendance}, slots: {columns: [note]}}\n"), 0o644)
-	a, srv := newServicesApp(t, dir, []byte("0123456789abcdef0123456789abcdef"))
-	if got := sortedAnchors(a.site.AdminSections()); strings.Join(got, "|") != "Admins /admin/admins|Advanced /admin/services|Attendances admin /admin/attendances|Media /admin/media|Payment Checkout /admin/checkout|Stats /admin/stats/server" {
-		t.Fatalf("sections %v", got)
-	}
+// The library as dd-media lists it, kept as records: an admin's change to a
+// file's alt text reaches dd-media, a file deleted is taken out there; a
+// picture from an address is fetched by the package's imagefetch listener
+// and handed to the library.
+func TestMediaLibraryKept(t *testing.T) {
+	f := newFakeMedia(t)
+	a, srv := mediaApp(t, f)
+	ctx := context.Background()
+	a.Reg.AskDue(ctx, time.Now().Add(time.Hour)) // the library's list, due
 	b := newBrowser(t, srv)
 	b.owner("admin@example.com", "Admin")
-	code, body, _ := b.get("/admin/media")
-	if code != 200 || !strings.Contains(body, "no media token") || strings.Contains(body, `id="dd-media"`) {
-		t.Fatalf("%d %s", code, body[:min(len(body), 400)])
+	_, body, _ := b.get("/admin/media")
+	csrf := dataCSRF.FindStringSubmatch(body)[1]
+	code, body := b.call("GET", "/api/v1/dd-media-items", "", "", nil)
+	var list struct {
+		Data []map[string]any `json:"data"`
 	}
-	if code, _ = b.call("GET", "/_dd/media", "", "", nil); code != 503 {
-		t.Fatalf("api without a token: %d", code)
+	json.Unmarshal([]byte(body), &list)
+	if code != 200 || len(list.Data) != 1 || list.Data[0]["media_id"] != "med_t1" || list.Data[0]["filename"] != "logo.png" {
+		t.Fatalf("the library: %d %s", code, body)
 	}
-	// the app's own admin page carries the nav too
-	if code, body, _ = b.get("/admin/attendances"); code != 200 || !strings.Contains(body, `class="wrap admin-nav"`) {
-		t.Fatalf("app admin page %d: nav missing", code)
+	item := "/api/v1/dd-media-items/" + strconv.FormatInt(int64(list.Data[0]["id"].(float64)), 10)
+	if code, body = b.call("PATCH", item, `{"alt":"The club's logo"}`, csrf, nil); code != 200 {
+		t.Fatalf("alt %d %s", code, body)
 	}
-}
+	for i := 0; i < 100 && len(f.patched) == 0; i++ {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if len(f.patched) != 1 || f.patched[0]["alt"] != "The club's logo" {
+		t.Fatalf("the alt text to dd-media: %v", f.patched)
+	}
+	if code, _ = b.call("DELETE", item, "", csrf, nil); code != 204 {
+		t.Fatalf("delete %d", code)
+	}
+	for i := 0; i < 100 && len(f.deleted) == 0; i++ {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if len(f.deleted) != 1 || f.deleted[0] != "/v1/media/med_t1" {
+		t.Fatalf("taken out of the library: %v", f.deleted)
+	}
 
-// The pages may show pictures from the app's media library (a drawn picture, an
-// uploaded file): its public origin is in the policy's img-src.
-func TestCSPAllowsMediaLibrary(t *testing.T) {
-	if os.Getenv("DDF_TEST_MYSQL_DSN") != "" {
-		t.Skip("the routed fixture is SQLite")
-	}
-	dir := servicesFixture(t, true)
-	cfg := Config{AppDir: dir, Driver: "sqlite", DSN: filepath.Join(dir, "club.db"), Admins: []string{"admin@example.com"},
-		TokenKey: []byte("0123456789abcdef0123456789abcdef"), MediaPublic: "https://media-bucket.s3.us-east-1.amazonaws.com/",
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
-	a, err := New(context.Background(), cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := serve(t, a)
-	defer func() { srv.Close(); a.Close() }()
-	_, _, h := newBrowser(t, srv).get("/")
-	if csp := h.Get("Content-Security-Policy"); !strings.Contains(csp, "img-src 'self' data: https://media-bucket.s3.us-east-1.amazonaws.com;") {
-		t.Fatalf("policy: %s", csp)
-	}
-}
-
-// A signed-in member may add a picture to formatted text: a picture's slot,
-// its upload and its completion, each only with the slot's own sealed token;
-// the library's other calls stay the admins'. Pictures only, up to 8 MB, 40
-// a day.
-func TestMemberPictures(t *testing.T) {
-	if os.Getenv("DDF_TEST_MYSQL_DSN") != "" {
-		t.Skip("the routed fixture is SQLite")
-	}
-	f := newFakeMedia(t)
-	dir := servicesFixture(t, true)
-	cfg := Config{AppDir: dir, Driver: "sqlite", DSN: filepath.Join(dir, "club.db"), Admins: []string{"admin@example.com"},
-		TokenKey: []byte("0123456789abcdef0123456789abcdef"), Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		MediaURL: f.srv.URL, MediaToken: "dmt_node"}
-	a, err := New(context.Background(), cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := serve(t, a)
-	defer srv.Close()
-	defer a.Close()
-
-	// a visitor: nothing
-	v := newBrowser(t, srv)
-	if code, _ := v.call("POST", "/_dd/media/slot", `{"filename":"a.png","content_type":"image/png","size":9}`, "", nil); code != 401 && code != 403 {
-		t.Fatalf("visitor slot: %d", code)
-	}
-	b := newBrowser(t, srv)
-	b.signup("member@example.com", "Member")
-	csrf := b.csrf("/login")
-	if csrf == "" {
-		t.Fatal("no CSRF token")
-	}
-	for _, c := range []struct {
-		body string
-		want int
-	}{
-		{`{"filename":"a.pdf","content_type":"application/pdf","size":9}`, 415},
-		{`{"filename":"a.svg","content_type":"image/svg+xml","size":9}`, 415},
-		{`{"filename":"a.png","content_type":"image/png","size":9000000}`, 413},
-		{`{"filename":"a.png","content_type":"image/png","size":0}`, 413},
-	} {
-		if code, rb := b.call("POST", "/_dd/media/slot", c.body, csrf, nil); code != c.want {
-			t.Errorf("slot %s: %d %s; want %d", c.body, code, rb, c.want)
-		}
-	}
-	if code, _ := b.call("POST", "/_dd/media/slot", `{"filename":"a.png","content_type":"image/png","size":9}`, "", nil); code != 403 {
-		t.Fatalf("no csrf: %d", code)
-	}
-	code, body := b.call("POST", "/_dd/media/slot", `{"filename":"a.png","content_type":"image/png","size":9,"login":"Admin"}`, csrf, nil)
+	// a picture from an address
+	var pic bytes.Buffer
+	png.Encode(&pic, image.NewRGBA(image.Rect(0, 0, 4, 3)))
+	endpointOf[*imagefetch.Fetcher](t, a, "dd_imagefetch").Client = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"image/png"}}, Body: io.NopCloser(bytes.NewReader(pic.Bytes())), Request: r}, nil
+	})}
+	code, body = b.call("POST", "/api/v1/dd-media-fetches", `{"url":"https://pictures.example/tart.png","alt":"A lemon tart"}`, csrf, nil)
 	if code != 201 {
-		t.Fatalf("slot %d %s", code, body)
+		t.Fatalf("fetch %d %s", code, body)
 	}
-	var slot struct {
-		MediaID string `json:"media_id"`
-		Token   string `json:"upload_token"`
+	var made struct{ ID int64 }
+	json.Unmarshal([]byte(body), &made)
+	rec := until(t, b, "/api/v1/dd-media-fetches/"+strconv.FormatInt(made.ID, 10), func(r map[string]any) bool { return r["lib_url"] != nil || r["lib_error"] != nil })
+	if rec["lib_url"] != "https://media.test/apps/a/app_1/t1-logo.png" || len(f.uploaded) != 1 || !bytes.Equal(f.uploaded[0], pic.Bytes()) {
+		t.Fatalf("the fetched picture in the library: %v (%d uploaded)", rec, len(f.uploaded))
 	}
-	json.Unmarshal([]byte(body), &slot)
-	if login, _ := f.slots[len(f.slots)-1]["login"].(string); !strings.HasPrefix(login, "member ") || !strings.HasSuffix(login, ": Member") {
-		t.Fatalf("the slot's login is the member's own: %q", login)
-	}
-	if code, _ = b.call("POST", "/_dd/media/med_t1/upload?name=a.png", "PNG-bytes", csrf, map[string]string{"X-Media-Slot": slot.Token, "Content-Type": "image/png"}); code != 200 {
-		t.Fatalf("upload %d", code)
-	}
-	// an unsealed token (anyone could write one) is not taken from a member
-	plain := "plain:" + "eyJ1cmwiOiJodHRwOi8vMTI3LjAuMC4xOjEvIiwiZmllbGRzIjp7ImtleSI6Im1lZF90MSJ9fQ"
-	if code, _ = b.call("POST", "/_dd/media/med_t1/upload", "x", csrf, map[string]string{"X-Media-Slot": plain, "Content-Type": "image/png"}); code != 400 {
-		t.Fatalf("a plain token: %d", code)
-	}
-	if code, _ = b.call("POST", "/_dd/media/med_t1/complete", "", csrf, nil); code != 400 {
-		t.Fatalf("complete without the slot's token: %d", code)
-	}
-	if code, _ = b.call("POST", "/_dd/media/med_other/complete", "", csrf, map[string]string{"X-Media-Slot": slot.Token}); code != 400 {
-		t.Fatalf("complete another's: %d", code)
-	}
-	code, body = b.call("POST", "/_dd/media/med_t1/complete", "", csrf, map[string]string{"X-Media-Slot": slot.Token})
-	if code != 200 || !strings.Contains(body, `"url":"https://media.test/`) {
-		t.Fatalf("complete %d %s", code, body)
-	}
-	for _, c := range [][2]string{{"GET", "/_dd/media"}, {"GET", "/_dd/media/med_t1"}, {"DELETE", "/_dd/media/med_t1"}, {"PATCH", "/_dd/media/med_t1"}} {
-		if code, _ = b.call(c[0], c[1], "", csrf, nil); code != 403 {
-			t.Errorf("member %s %s: %d", c[0], c[1], code)
-		}
-	}
-	if a.memberImages(nil) {
-		t.Error("a visitor may upload")
-	}
-	// The app's editors (media_library) list the library to choose from; nothing more.
-	a.mediaLibrary, _ = expr.Parse("viewer.name == 'Editor'")
-	if code, _ = b.call("GET", "/_dd/media", "", csrf, nil); code != 403 {
-		t.Errorf("a member the rule doesn't name lists the library: %d", code)
-	}
-	ed := newBrowser(t, srv)
-	ed.signup("editor@example.com", "Editor")
-	ecsrf := ed.csrf("/login")
-	if code, body = ed.call("GET", "/_dd/media?type=image", "", ecsrf, nil); code != 200 {
-		t.Errorf("an editor lists the library: %d %s", code, body)
-	}
-	for _, c := range [][2]string{{"GET", "/_dd/media/med_t1"}, {"DELETE", "/_dd/media/med_t1"}, {"PATCH", "/_dd/media/med_t1"}} {
-		if code, _ = ed.call(c[0], c[1], "", ecsrf, nil); code != 403 {
-			t.Errorf("editor %s %s: %d", c[0], c[1], code)
-		}
-	}
-	if code, _ = ed.call("GET", "/_dd/media", "", "", nil); code != 403 {
-		t.Errorf("an editor without the CSRF token: %d", code)
-	}
-	// 40 a day
-	var q pictureQuota
-	now := time.Now()
-	for i := 0; i < memberPicturesPerDay; i++ {
-		if !q.take(7, now) {
-			t.Fatalf("picture %d refused", i+1)
-		}
-	}
-	if q.take(7, now) || !q.take(8, now) || !q.take(7, now.Add(24*time.Hour)) {
-		t.Error("the day's quota")
+	if last := f.slots[len(f.slots)-1]; last["alt"] != "A lemon tart" || last["content_type"] != "image/png" {
+		t.Fatalf("its slot: %v", last)
 	}
 }

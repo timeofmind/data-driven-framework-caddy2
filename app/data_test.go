@@ -91,7 +91,7 @@ func TestDataManager(t *testing.T) {
 func TestAdminNav(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "admin.yaml"), []byte("sections:\n  - {label: Orders, path: /admin/orders}\n  - {path: /admin/data, level: 3}\n"), 0o644)
-	sections, err := loadAdminSections(dir, nil, adminsPath, specPath, "", "", "", "", "", "", dataPath, statsServerPath, waitingPath, "", "")
+	sections, err := loadAdminSections(dir, nil, mediaPath, adminsPath, specPath, "", "", "", "", "", "", dataPath, statsServerPath, waitingPath, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +128,7 @@ func TestAdminNav(t *testing.T) {
 func TestAdminSectionRolesLoaded(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "admin.yaml"), []byte("sections:\n  - {label: Content, path: /content, roles: [editor]}\n"), 0o644)
-	sections, err := loadAdminSections(dir, nil, adminsPath, specPath, "", "", "", "", "", "", dataPath, statsServerPath, waitingPath, "", "")
+	sections, err := loadAdminSections(dir, nil, mediaPath, adminsPath, specPath, "", "", "", "", "", "", dataPath, statsServerPath, waitingPath, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestAdminSectionRolesLoaded(t *testing.T) {
 		t.Fatalf("%+v", last)
 	}
 	os.WriteFile(filepath.Join(dir, "admin.yaml"), []byte("sections:\n  - {path: /admin/data, roles: [editor]}\n"), 0o644)
-	if _, err := loadAdminSections(dir, nil, adminsPath, specPath, "", "", "", "", "", "", dataPath, statsServerPath, waitingPath, "", ""); err == nil || !strings.Contains(err.Error(), "takes no roles") {
+	if _, err := loadAdminSections(dir, nil, mediaPath, adminsPath, specPath, "", "", "", "", "", "", dataPath, statsServerPath, waitingPath, "", ""); err == nil || !strings.Contains(err.Error(), "takes no roles") {
 		t.Fatalf("a server's section given a role: %v", err)
 	}
 }

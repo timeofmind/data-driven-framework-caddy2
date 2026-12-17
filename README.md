@@ -177,8 +177,8 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
   gone; the tables they kept (`dd_spec_versions`, `dd_spec_parts`) are left as they
   are, and nothing reads them. The builder owns the documents and edits them.
 - **The admin area** is the same in every app and styled by its theme: Service
-  Configuration, **Media** (`/admin/media`) and **Admins** (`/admin/admins`) are the
-  server's three sections (with **Sign-in**, **Bot Protection** and **DNS** when the app has them, and **Advanced** at the end of the menu, with **Service Configuration** and the **Data Manager** under it), and the app names its own in `admin.yaml` beside `app.yaml`
+  Configuration, **Media** (`/admin/media`, on a node with the hosting's media library)
+  and **Admins** (`/admin/admins`) are the server's sections (with **Sign-in**, **Bot Protection** and **DNS** when the app has them, and **Advanced** at the end of the menu, with **Service Configuration** and the **Data Manager** under it), and the app names its own in `admin.yaml` beside `app.yaml`
   (`sections: [{label, path, level}]`; without it, the app's pages under `/admin/`).
   **Admins** is the framework's admin package's page (`DdAdmin`, taken by every app with
   accounts): the `admins` of the server's configuration are the owners, which the
@@ -194,20 +194,11 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
   authority than their own. See "Admins and their levels" in the framework's
   `docs/interface-model.md`. The layout draws the admin navigation on
   those pages for admins (a theme with its own `layout.html` renders `.AdminNav`). The
-  Media page is the app's media library on the hosting: uploads (drag and drop), the
-  grid with each file's address, alt text, delete. Its calls go to `/_dd/media/…` on this
-  server — admin session and `X-CSRF-Token` — which relays them to `dd-media` with the
-  node's token: `DD_MEDIA_URL` and `DD_MEDIA_TOKEN` in the process environment (the
-  hosting gives every node both; `Config.MediaURL`/`MediaToken` in Go). A slot is
-  answered with an `upload_token` (the presigned POST sealed under `token_key_file`, so
-  any node of the cluster may take the file) and the file is streamed through to the
-  bucket, never kept here. Without a token the page says the library is not available.
-  A signed-in member who is not an admin may add a picture to formatted text (a
-  `format: rich` slot's editor) the same way — a slot, its upload and its completion,
-  each only with the slot's sealed token (never a `plain:` one), a JPEG, PNG, WebP or GIF
-  up to 8 MB, 40 a day per node, recorded as `member <id>: <name>`; nothing else of the
-  library is theirs. The editor is offered uploads only where a token key and a media
-  token are both set. See the framework's `docs/interface-model.md`, "The admin area".
+  Media page is the framework's media package (the app's media library on the hosting),
+  which the handler takes for the app when the node has a media token
+  (`DD_MEDIA_TOKEN`): files go from the browser straight to the library, and the
+  package's own listeners read the node's environment (`DD_MEDIA_URL`,
+  `DD_MEDIA_TOKEN`, `DD_MEDIA_PUBLIC`).
 - **A notice when saved changes are not being stored**: a destination that keeps
   refusing an entry of the change log (a database that will not take a row) is shown
   to admins on every page of the admin area once it has gone on for a minute — which
@@ -343,11 +334,11 @@ example.com {
 }
 ```
 
-From the environment: `DD_MEDIA_URL` and `DD_MEDIA_TOKEN` (the hosting's media library
-for the Media page; absent on a self-hosted app), and `DD_MEDIA_PUBLIC`, where the
-library's files are served from: its origin is added to the pages' `img-src`, so a
-picture the image listener drew or an admin uploaded shows (without it the browser
-refuses any picture not on the app's own origin or in `image_hosts`).
+From the environment: `DD_MEDIA_TOKEN` says the hosting gives the app its media library
+(the media package is taken; absent on a self-hosted app); the package reads it with
+`DD_MEDIA_URL`, and `DD_MEDIA_PUBLIC`, where the library's files are served from, which
+its head part adds to the pages' policy so a picture the image listener drew or an
+admin uploaded shows (`DD_MEDIA_UPLOAD`, where files are sent, when that differs).
 `DD_GOOGLE_CLIENT_ID` and `DD_GOOGLE_CLIENT_SECRET` are the hosting's Google OAuth client
 for Stats → Google: an owner connects their Google account with it, and it is never
 stored. Its redirect address is the app's own `/_dd/google/callback`. Without them the
@@ -355,8 +346,7 @@ page asks the owner for a client of their own.
 
 The handler answers its pages' paths (the accounts package's among them: sign-in,
 sign-up, sign-out, `/me`, and the password reset where the app routes mail — **the
-handler sends no mail itself**), `/signup` for an admin's link, `/admin/services`, `/admin/checkout`, `/admin/media`, `/admin/admins`, `/admin/specification`, `/static/…`, `/_dd/…` (scripts, `/_dd/pay/…`,
-`/_dd/media/…` for the Media page and members' pictures) and `/api/v1/…`;
+handler sends no mail itself**), `/signup` for an admin's link, `/admin/services`, `/admin/checkout`, `/admin/admins`, `/admin/specification`, `/static/…`, `/_dd/…` (scripts, `/_dd/pay/…`) and `/api/v1/…`;
 everything else falls through to the next handler. A page file may not claim
 `/admin/services` or `/admin/media`.
 

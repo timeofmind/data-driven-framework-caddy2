@@ -22,7 +22,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/timeofmind/data-driven-framework-go/expr"
 	"github.com/timeofmind/data-driven-framework-go/host"
 	"github.com/timeofmind/data-driven-framework-go/model"
 	"github.com/timeofmind/data-driven-framework-go/routing"
@@ -110,16 +109,10 @@ type Config struct {
 	// Cluster, when set, joins this node to the others (needs LogDir).
 	Cluster *host.ClusterConfig
 
-	// MediaURL and MediaToken reach the hosting's media library (dd-media)
-	// for the admin Media page: the node's DD_MEDIA_URL and DD_MEDIA_TOKEN
-	// when not set here; no token, no library (the page says so).
-	MediaURL   string
-	MediaToken string
-	// MediaPublic is where the library's files are served from (the node's
-	// DD_MEDIA_PUBLIC, e.g. the bucket's public address): the pages may load
-	// pictures from there — a picture the image listener drew, a file an admin
-	// put in the library — as from the app's own origin.
-	MediaPublic string
+	// Media: the hosting gives the app its media library (the node has a
+	// media token, DD_MEDIA_TOKEN): the app takes the media package, whose
+	// listener and pages' policy read the node's environment themselves.
+	Media bool
 	// GoogleClientID and GoogleClientSecret are the hosting's Google OAuth
 	// client (the node's DD_GOOGLE_CLIENT_ID and DD_GOOGLE_CLIENT_SECRET):
 	// what an owner connects their Google account with on Stats → Google.
@@ -139,19 +132,16 @@ type Config struct {
 
 // App serves one application.
 type App struct {
-	// memberPictures counts the pictures members add to formatted text (media.go).
-	memberPictures pictureQuota
-	cfg            Config
-	man            *host.Manifest
-	mediaLibrary   *expr.Expr      // the manifest's media_library rule, parsed
-	uploads        *runtime.Handle // the upload view's class, if any
-	Model          *model.Model
-	Reg            *runtime.Registry
-	Pages          *ux.Site
-	engine         *ux.Engine
-	site           *webux.Site
-	auth           *runtime.Handle
-	log            *slog.Logger
+	cfg     Config
+	man     *host.Manifest
+	uploads *runtime.Handle // the upload view's class, if any
+	Model   *model.Model
+	Reg     *runtime.Registry
+	Pages   *ux.Site
+	engine  *ux.Engine
+	site    *webux.Site
+	auth    *runtime.Handle
+	log     *slog.Logger
 	// The admin area: its sections with the level each asks for, where the
 	// Admins page is, and the admins kept in the app's data as last read.
 	sections   []ux.Anchor
@@ -233,6 +223,9 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	if cfg.BotDefence != "" {
 		man0.Take("bot_protection")
 	}
+	if cfg.Media {
+		man0.Take("media")
+	}
 	loaded, err := man0.Load(hostModel())
 	if err != nil {
 		return nil, err
@@ -265,10 +258,6 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	a := &App{cfg: cfg, man: man, Model: m, Reg: reg, Pages: pages,
 		log: cfg.Logger, loc: loc, node: node, bg: bg}
 	a.signer = ux.NewSigner(key)
-	if p, _ := pages.Match(mediaPath); p != nil {
-		cancel()
-		return nil, fmt.Errorf("%s: the path %s is the server's own (Media)", p.File, mediaPath)
-	}
 	adminsAt := adminsPath // the admin package's page, or the app's own there
 	specAt := specPath
 	// The Sign-in page is there when the routing names a signin listener,
@@ -350,7 +339,11 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 			a.privacyAt = at
 		}
 	}
-	adminSections, err := loadAdminSections(cfg.AppDir, pages, adminsAt, specAt, signinAt, protectAt, dnsAt, checkoutAt, agentAt, lookAt, dataAt, statsAt, waitingAt, logsAt, googleAt)
+	mediaAt := ""
+	if p, _ := pages.Match(mediaPath); p != nil && p.Name == "admin-media" {
+		mediaAt = mediaPath // the media package's page: the hosting gives the library
+	}
+	adminSections, err := loadAdminSections(cfg.AppDir, pages, mediaAt, adminsAt, specAt, signinAt, protectAt, dnsAt, checkoutAt, agentAt, lookAt, dataAt, statsAt, waitingAt, logsAt, googleAt)
 	if err != nil {
 		cancel()
 		return nil, err
@@ -383,11 +376,6 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 			return fail(fmt.Errorf("app.yaml: currency %q is not a currency's code (CAD, USD, EUR)", man.Currency))
 		}
 		a.engine.Currency = man.Currency
-	}
-	if man.MediaLibrary != "" {
-		if a.mediaLibrary, err = expr.Parse(man.MediaLibrary); err != nil {
-			return fail(fmt.Errorf("app.yaml: media_library: %w", err))
-		}
 	}
 	a.engine.Pay, a.engine.PayPath, a.engine.Shop = a.payOffer, payPath, a.shopValues
 	// how the edge marks a write it challenged: the hosting's hashcash's way,
@@ -422,11 +410,9 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 			}
 			return a.Reg.View.AppliedVersion()
 		},
-		Staging:       stagingBanner(cfg.Staging),
-		FramedBy:      cfg.FramedBy,
-		StagingLink:   stagingLink(cfg.Staging),
-		MemberImages:  func(rq *webux.Request) bool { return a.memberImages(rq.Viewer) },
-		MemberLibrary: func(rq *webux.Request) bool { return a.memberLibrary(rq.R.Context(), rq.Viewer) },
+		Staging:     stagingBanner(cfg.Staging),
+		FramedBy:    cfg.FramedBy,
+		StagingLink: stagingLink(cfg.Staging),
 		SignedOut: func(rq *webux.Request) {
 			if rq.Viewer != nil {
 				a.endAllSessions(rq.R.Context(), rq.Viewer.ID)
@@ -517,7 +503,6 @@ func serverRouting(app *host.App, cfg Config) (*routing.Routing, error) {
 	if err != nil || rt == nil {
 		return rt, err
 	}
-	imageFetchRoute(rt)  // the Media page's pictures from an address are fetched by a listener
 	googleRoute(rt, cfg) // a live app's Stats → Google asks a listener, there to be set up from the page
 	return rt, nil
 }
@@ -578,8 +563,6 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 		a.site.ServeStatic(a.webRequest(rq), strings.Join(parts[1:], "/"))
 	case strings.HasPrefix(path, signinRoute) && a.auth != nil:
 		a.wrap(rq, func(rq *request) error { return a.signin(rq, strings.TrimPrefix(path, signinRoute)) })
-	case path == mediaAPIPath || strings.HasPrefix(path, mediaAPIPath+"/"):
-		a.mediaAPI(rq, strings.Split(strings.Trim(strings.TrimPrefix(path, mediaAPIPath), "/"), "/"))
 	case path == googleConnectPath && a.googlePath != "":
 		a.wrap(rq, a.googleConnect)
 	case path == googleCallbackPath && a.googlePath != "":
@@ -602,8 +585,6 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 		http.Redirect(w, r, a.url(a.statsPath), http.StatusSeeOther) // the menu's own address: its first page
 	case a.googlePath != "" && path == a.googlePath:
 		a.wrap(rq, a.googleAdmin)
-	case path == mediaPath:
-		a.wrap(rq, a.mediaAdmin)
 	case a.dnsPath != "" && path == a.dnsPath:
 		a.wrap(rq, a.dnsAdmin)
 	case path == a.signinPath && a.auth != nil:
@@ -898,7 +879,7 @@ const videoHosts = "https://www.youtube-nocookie.com https://player.vimeo.com"
 const amazonPayHosts = "https://static-na.payments-amazon.com https://static-eu.payments-amazon.com https://static-fe.payments-amazon.com https://*.payments-amazon.com https://*.amazon.com https://*.amazon.co.uk https://*.amazon.de https://*.amazon.fr https://*.amazon.it https://*.amazon.es https://*.amazon.co.jp"
 
 // csp is the page's Content Security Policy: the app's own origin alone —
-// pictures also from its media library (MediaPublic) and its image_hosts —
+// pictures also from its image_hosts (the media library's: the media package's policy) —
 // and, while Amazon Pay is a processor in use at the payment listener, live
 // and open (ticked and given its keys on Payment Checkout), Amazon Pay's
 // hosts for its button. No page may frame the app's, but those of FramedBy.
@@ -917,9 +898,6 @@ func (a *App) csp() string {
 
 func (a *App) cspAlone() string {
 	img := "img-src 'self' data:"
-	if o := origin(a.cfg.MediaPublic); o != "" {
-		img += " " + o
-	}
 	for _, h := range a.man.ImageHosts {
 		if h = strings.TrimSpace(h); h != "" {
 			img += " " + h
