@@ -1081,3 +1081,15 @@ func (a *App) googleFigures(rq *request) error {
 	}
 	return writeJSON(rq, http.StatusOK, out)
 }
+
+// asksAllowed is whether the viewer may have what a section's page asks for:
+// the section's own authority, asked again for each answer.
+func (a *App) asksAllowed(rq *request, section string) error {
+	if rq.p == nil {
+		return errStatus(http.StatusUnauthorized, "Please sign in first")
+	}
+	if section == "" || !rq.p.AdminAllowed(a.sectionLevel(section)) {
+		return errForbidden
+	}
+	return nil
+}

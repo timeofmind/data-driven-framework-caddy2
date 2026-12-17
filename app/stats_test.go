@@ -123,41 +123,31 @@ emits:
 		t.Fatalf("the Waiting saves page: %d\n%s", code, body)
 	}
 
-	// Logs: the owners'; its question put to the logs listener
-	if code, _, _ := bea.get(logsPath); code != http.StatusForbidden {
-		t.Fatalf("a member at Logs: %d", code)
-	}
-	if code, _, _ := bea.get(logsAskPath); code != http.StatusForbidden {
-		t.Fatalf("a member asking for the log: %d", code)
-	}
-	code, body, _ = owner.get(logsPath)
-	if code != http.StatusOK || !strings.Contains(body, "<h1>Logs</h1>") || !strings.Contains(body, `data-dd-c="log-lines"`) || !strings.Contains(body, `"url":"/_dd/logs"`) ||
-		!strings.Contains(body, `<a href="/admin/logs" class="active">Logs</a>`) {
-		t.Fatalf("the Logs page: %d\n%s", code, body)
-	}
-	code, body, _ = owner.get(logsAskPath + "?limit=25&level=error&q=mail")
-	var said struct {
-		Error   string
-		Entries []struct {
-			Level, Message string
-			Count          int
-			RecordURL      string `json:"record_url"`
+	// Logs: the admin package's page, at level 2; the log store asked for
+	// its distinct lines, kept as records by their fingerprint
+	a.Reg.AskDue(ctx, time.Now().Add(time.Hour))
+	var line *runtime.Record
+	for i := 0; i < 250 && line == nil; i++ {
+		if recs, _ := a.Reg.MustClass("DdLogLine").List(ctx, runtimeQueryAll); len(recs) > 0 {
+			line = recs[0]
 		}
+		time.Sleep(20 * time.Millisecond)
 	}
-	if err := json.Unmarshal([]byte(body), &said); err != nil || code != http.StatusOK || said.Error != "" || len(said.Entries) != 1 {
-		t.Fatalf("the log's lines: %d %v\n%s", code, err, body)
-	}
-	if e := said.Entries[0]; e.Level != "error" || e.Message != "the mail was refused" || e.Count != 340 || e.RecordURL != "/admin/data?key=id&type=Member&v.id=7#type-Member" {
-		t.Errorf("the line: %+v", e)
+	if line == nil || line.String("fingerprint") != "f1" || line.String("level") != "error" || line.String("message") != "the mail was refused" || line.Int("count") != 340 ||
+		!strings.Contains(line.String("hosts"), "node-a") || !strings.Contains(line.String("sample"), "record_id") {
+		t.Fatalf("the log's line, as kept: %v", line)
 	}
 	mu.Lock()
-	if !strings.Contains(asked, `"size":25`) || !strings.Contains(asked, `"level":"error"`) || !strings.Contains(asked, `"query":"mail"`) {
+	if !strings.Contains(asked, `"size":100`) {
 		t.Errorf("what the log store was asked: %s", asked)
 	}
 	mu.Unlock()
-	// what cannot be asked is said in words, not as a failure of the page
-	if _, body, _ := owner.get(logsAskPath + "?limit=7"); !strings.Contains(body, `"error":"The log could not be read: limit is 10, 25, 50 or 100`) {
-		t.Errorf("a limit it does not take: %s", body)
+	if code, _, _ := bea.get(logsPath); code == http.StatusOK {
+		t.Fatalf("a member at Logs: %d", code)
+	}
+	code, body, _ = owner.get(logsPath)
+	if code != http.StatusOK || !strings.Contains(body, "the mail was refused") || !strings.Contains(body, `<a href="/admin/logs" class="active">Logs</a>`) {
+		t.Fatalf("the Logs page: %d\n%s", code, body)
 	}
 }
 
@@ -184,9 +174,6 @@ func TestNoLogsWithoutALogStore(t *testing.T) {
 	}
 	if code, _, _ := owner.get(logsPath); code == http.StatusOK {
 		t.Errorf("a Logs page with no log store: %d", code)
-	}
-	if code, _, _ := owner.get(logsAskPath); code == http.StatusOK {
-		t.Errorf("the log answered with no log store: %d", code)
 	}
 }
 

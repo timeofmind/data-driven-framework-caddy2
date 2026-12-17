@@ -355,16 +355,13 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	if p, _ := pages.Match(dataPath); p != nil {
 		dataAt = dataPathTaken // the app's own page there stays the app's
 	}
-	// Stats → Server is in every app's admin area; Logs, under Advanced, when
-	// the routing names a log store (stats.go).
-	// Both Stats pages are the admin package's.
+	// Stats → Server and Waiting saves are in every app's admin area; Logs,
+	// under Advanced, when the routing names a log store: the admin
+	// package's pages (stats.go).
 	statsAt, waitingAt := statsServerPath, waitingPath
 	logsAt := ""
 	if logsListenerName(reg) != "" {
 		logsAt = logsPath
-		if p, _ := pages.Match(logsPath); p != nil {
-			logsAt = logsPathTaken // the app's own page there stays the app's
-		}
 	}
 	// Stats → Google is there when the routing has a google listener: every
 	// live app's does (googleRoute).
@@ -629,8 +626,6 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 		a.wrap(rq, func(rq *request) error { return a.signin(rq, strings.TrimPrefix(path, signinRoute)) })
 	case path == mediaAPIPath || strings.HasPrefix(path, mediaAPIPath+"/"):
 		a.mediaAPI(rq, strings.Split(strings.Trim(strings.TrimPrefix(path, mediaAPIPath), "/"), "/"))
-	case path == logsAskPath && a.logsPath != "":
-		a.wrap(rq, a.logsAsk)
 	case path == googleConnectPath && a.googlePath != "":
 		a.wrap(rq, a.googleConnect)
 	case path == googleCallbackPath && a.googlePath != "":
@@ -655,8 +650,6 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 		a.wrap(rq, a.dataAdmin)
 	case path == statsPath && a.statsPath != "":
 		http.Redirect(w, r, a.url(a.statsPath), http.StatusSeeOther) // the menu's own address: its first page
-	case a.logsPath != "" && path == a.logsPath:
-		a.wrap(rq, a.logsAdmin)
 	case a.googlePath != "" && path == a.googlePath:
 		a.wrap(rq, a.googleAdmin)
 	case path == mediaPath:

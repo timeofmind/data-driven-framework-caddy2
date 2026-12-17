@@ -68,10 +68,9 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
 - **Stats → Server** and **Stats → Waiting saves** (`/admin/stats/server`, `/admin/stats/waiting`, under **Stats**
   in the admin navigation, before Advanced) are the framework's admin package's pages: every node's figures and
   the saves waiting on any node, from the framework listener every half minute, and each node's hours as the host
-  puts them on the layer under `hours` (kept 90 days). **Logs** (`/admin/logs`, under **Advanced**) is there when the routing
-  names a log store (an `elasticsearch` listener with `role: append`): the distinct lines the app's nodes wrote in
-  the last 14 days, read by that listener with the key it writes with (`/_dd/logs`). See the framework's
-  `docs/stats.md`.
+  puts them on the layer under `hours` (kept 90 days). **Logs** (`/admin/logs`, under **Advanced**) is the framework's `logs` package's page, there when the
+  routing names a log store (an `elasticsearch` listener with `role: append`): the distinct lines the app's nodes
+  wrote in the last 14 days, asked of the store every five minutes. See the framework's `docs/stats.md`.
 - **Stats → Google** (`/admin/stats/google`, under **Stats**), every live app's: a routing that names no `google`
   listener is given one by the handler (`google`, its `site` the app's `base_url`; a staging copy none). Where the
   DNS page does not keep the site's domain yet the page says so and leads there, and a zone that begins to work
