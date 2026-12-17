@@ -32,6 +32,10 @@ const dnsPath = "/admin/dns"
 // overlay and the routing names a language model.
 const agentPath = "/admin/agent"
 
+// signinPath is the signin package's page: Sign-in, where the routing names
+// a signin listener.
+const signinPath = "/admin/sign-in"
+
 // AdminSection is one section of the admin area, from admin.yaml. Level,
 // when given, keeps the section to admins whose authority level is lower
 // than it (a lower number is more authority; owners are 0). An entry at
@@ -70,7 +74,7 @@ func loadAdminSections(dir string, pages *ux.Site, mediaAt, adminsAt, specAt, si
 	}
 	out = append(out, ux.Anchor{Label: "Admins", URL: adminsAt, Level: adminsLevel},
 		ux.Anchor{Label: "Specification", URL: specAt, Level: servicesLevel}) // what the app is to do: the owners' and level 1's, as its keys are
-	if signinAt != "" { // the routing names a signin listener
+	if signinAt != "" { // the signin package's page
 		out = append(out, ux.Anchor{Label: "Sign-in", URL: signinAt, Level: servicesLevel}) // keys, like Services
 	}
 	if protectAt != "" { // the app is behind an edge with the bot defence

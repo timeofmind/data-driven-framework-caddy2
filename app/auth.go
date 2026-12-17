@@ -6,7 +6,7 @@ import (
 
 // Signing in, up and out, /me, the password reset and admins' links are the
 // framework's accounts and admin packages'. What is left here is for the
-// sign-in providers (signin.go) until they are a package.
+// sign-in providers (the signin package).
 
 // safeNext is where to go after signing in or up: a path of this site
 // (given with or without the base path), or "".

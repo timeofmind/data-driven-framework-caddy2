@@ -59,6 +59,60 @@ func moveStoredSettings(ctx context.Context, reg *runtime.Registry, tokenKey []b
 	if len(agentRows) > 0 {
 		moveAgentSettings(ctx, reg, h, agent, agentRows, log)
 	}
+	var signinRows []*runtime.Record
+	for _, r := range recs {
+		if strings.HasPrefix(r.String("listener"), "signin:") {
+			signinRows = append(signinRows, r)
+		}
+	}
+	if len(signinRows) > 0 {
+		moveSigninSettings(ctx, reg, h, signinRows, log)
+	}
+}
+
+// moveSigninSettings brings the sign-in providers an owner set up on the
+// handler's Sign-in page (the settings of signin:google and signin:oidc —
+// client_id, client_secret, enabled, label, issuer; the secret opened above)
+// to the signin package's record (DdSignin), and takes the old rows away.
+func moveSigninSettings(ctx context.Context, reg *runtime.Registry, h *runtime.Handle, rows []*runtime.Record, log *slog.Logger) {
+	signin, err := reg.Class("DdSignin")
+	if err != nil {
+		return // no signin package: the routing names no signin listener now
+	}
+	rec, err := reg.Single(ctx, "DdSignin")
+	if err != nil {
+		log.Warn("the sign-in providers' settings could not be moved", "error", err)
+		return
+	}
+	for _, r := range rows {
+		provider := strings.TrimPrefix(r.String("listener"), "signin:")
+		if provider != "google" && provider != "oidc" {
+			continue
+		}
+		v := r.String("value")
+		if s := r.String("secret_value"); s != "" {
+			v = s
+		}
+		switch r.String("setting") {
+		case "enabled":
+			rec.Values[provider] = v == "1"
+		case "client_id", "client_secret":
+			rec.Values[provider+"_"+r.String("setting")] = v
+		case "label", "issuer":
+			if provider == "oidc" {
+				rec.Values["oidc_"+r.String("setting")] = v
+			}
+		}
+	}
+	if err := signin.Save(ctx, rec); err != nil {
+		log.Warn("the sign-in providers' settings could not be moved", "error", err)
+		return
+	}
+	for _, r := range rows {
+		if err := h.Delete(ctx, r.ID()); err != nil && !errors.Is(err, runtime.ErrNotFound) {
+			log.Warn("a sign-in provider's setting was moved and its old row could not be removed", "setting", r.String("setting"), "error", err)
+		}
+	}
 }
 
 // moveAgentSettings brings what an owner chose on the handler's Sales Agent

@@ -46,6 +46,7 @@ import (
 	_ "github.com/timeofmind/data-driven-framework-listeners/payment"
 	_ "github.com/timeofmind/data-driven-framework-listeners/reserved"
 	_ "github.com/timeofmind/data-driven-framework-listeners/shipping"
+	_ "github.com/timeofmind/data-driven-framework-listeners/signin"
 )
 
 // Config configures an App. Everything about the application itself comes
@@ -152,20 +153,11 @@ type App struct {
 	dnsPath string
 	// checkoutPath is where Payment Checkout is ("": the app takes no payments).
 	checkoutPath string
-	// Sign-in providers (signin.go): where the page is, the providers as
-	// they are set up, their discovery documents; signinHTTP is a test's
-	// client in place of the guarded one.
-	signinPath    string
-	signinMu      sync.Mutex
-	signinCache   []signinProvider
-	signinCacheAt int64
-	signinMeta    map[string]*oidcMeta
-	signinHTTP    *http.Client
-	loc           *time.Location
-	signer        *ux.Signer
-	node          *host.Node
-	srv           *host.Server
-	bg            context.Context // the app's lifetime, for what runs in the background
+	loc          *time.Location
+	signer       *ux.Signer
+	node         *host.Node
+	srv          *host.Server
+	bg           context.Context // the app's lifetime, for what runs in the background
 	// settingsMu: one pass at a time of opening destinations again with the
 	// stored settings (syncSettings).
 	settingsMu sync.Mutex
@@ -220,7 +212,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	if cfg.Media {
 		man0.Take("media")
 	}
-	loaded, err := man0.Load(hostModel())
+	loaded, err := man0.Load()
 	if err != nil {
 		return nil, err
 	}
@@ -255,15 +247,11 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	a.signer = ux.NewSigner(key)
 	adminsAt := adminsPath // the admin package's page, or the app's own there
 	specAt := specPath
-	// The Sign-in page is there when the routing names a signin listener,
-	// as a service is on the Service Configuration page when the routing
-	// names its listener.
+	// The Sign-in page is the signin package's, taken by an app whose
+	// routing names a signin listener.
 	signinAt := ""
-	if _, err := reg.AuthClass(); err == nil && signinRouted(reg) {
+	if p, _ := pages.Match(signinPath); p != nil && p.Name == "admin-signin" {
 		signinAt = signinPath
-		if p, _ := pages.Match(signinPath); p != nil {
-			signinAt = signinPathTaken // the app's own page there stays the app's
-		}
 	}
 	protectAt := ""
 	if cfg.BotDefence != "" {
@@ -330,7 +318,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		cancel()
 		return nil, err
 	}
-	a.sections, a.adminsPath, a.signinPath, a.protectPath, a.dnsPath = adminSections, adminsAt, signinAt, protectAt, dnsAt
+	a.sections, a.adminsPath, a.protectPath, a.dnsPath = adminSections, adminsAt, protectAt, dnsAt
 	a.checkoutPath = checkoutAt
 	a.statsPath, a.logsPath = statsAt, logsAt
 	a.googlePath = googleAt
@@ -373,7 +361,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	a.site, err = webux.New(webux.Options{
 		Engine: a.engine, Name: man.Name, Tagline: man.Tagline, Nav: man.Nav, ThemeDir: man.ThemeDir(), MobileDir: man.MobileDir(), Layout: man.Layout,
 		Signup: a.auth != nil && man.SignupEnabled(), Reset: resetOffered(pages), Log: cfg.Logger,
-		Upload: a.uploadView, UploadInfo: a.uploadInfo, AdminSections: adminNav(adminSections, specAt, dataAt, statsAt, waitingAt, logsAt, googleAt), AdminNotices: a.adminNotices, AdminSectionShown: a.adminSectionShown, SigninProviders: a.signinAnchors,
+		Upload: a.uploadView, UploadInfo: a.uploadInfo, AdminSections: adminNav(adminSections, specAt, dataAt, statsAt, waitingAt, logsAt, googleAt), AdminNotices: a.adminNotices, AdminSectionShown: a.adminSectionShown,
 		Analytics: a.analyticsFor,
 		Meta:      a.headMeta,
 		Principal: a.principal, SessionTTL: cfg.SessionTTL, SecureCookies: cfg.SecureCookies, Guests: guests,
@@ -397,7 +385,6 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		SignedOut: func(rq *webux.Request) {
 			if rq.Viewer != nil {
 				a.endAllSessions(rq.R.Context(), rq.Viewer.ID)
-				a.dropIdentities(rq.R.Context(), rq.Viewer.ID)
 			}
 			a.clearSession(rq.W)
 		},
@@ -535,8 +522,6 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 	switch {
 	case parts[0] == "static" && len(parts) >= 2:
 		a.site.ServeStatic(a.webRequest(rq), strings.Join(parts[1:], "/"))
-	case strings.HasPrefix(path, signinRoute) && a.auth != nil:
-		a.wrap(rq, func(rq *request) error { return a.signin(rq, strings.TrimPrefix(path, signinRoute)) })
 	case path == googleConnectPath && a.googlePath != "":
 		a.wrap(rq, a.googleConnect)
 	case path == googleCallbackPath && a.googlePath != "":
@@ -557,8 +542,6 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 		http.Redirect(w, r, a.url(a.statsPath), http.StatusSeeOther) // the menu's own address: its first page
 	case a.googlePath != "" && path == a.googlePath:
 		a.wrap(rq, a.googleAdmin)
-	case path == a.signinPath && a.auth != nil:
-		a.wrap(rq, a.signinAdmin)
 	case parts[0] == "api" && len(parts) >= 2 && parts[1] == "v1":
 		a.api(rq, parts[2:])
 	default:

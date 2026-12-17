@@ -107,7 +107,7 @@ func configurableOf(rt *routing.Routing) []string {
 		if sources[name] {
 			continue
 		}
-		if info, ok := infos[cfg.Type]; !ok || info.Private || cfg.Type == flow.SigninType || cfg.Type == googleType { // signin and google have their own pages
+		if info, ok := infos[cfg.Type]; !ok || info.Private || cfg.Type == signinType || cfg.Type == googleType { // signin and google have their own pages
 			continue
 		}
 		out = append(out, name)

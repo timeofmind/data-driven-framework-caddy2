@@ -12,10 +12,9 @@ import (
 type ServiceReport = host.ServiceReport
 
 // Services reports the services of the app in dir, with the settings stored
-// in its database (dsn, or the one its routing names). The handler's own
-// classes are loaded with the app's model, as a node has them.
+// in its database (dsn, or the one its routing names).
 func Services(ctx context.Context, dir, dsn string) ([]ServiceReport, error) {
-	return host.Services(ctx, dir, dsn, hostModel())
+	return host.Services(ctx, dir, dsn)
 }
 
 // missingTable reports an error that says a table is not there yet (a

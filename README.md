@@ -196,22 +196,12 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
   to admins on every page of the admin area once it has gone on for a minute — which
   destination, the change, the reason, how many changes wait behind it — with any
   changes that were set aside (parked). Until then it was only in the server's log.
-- **Sign-in providers** (`/admin/sign-in`, the Sign-in section of the admin area, for
-  the admins who may see keys): an owner lets people sign in with an account they have
-  elsewhere — Google, or any OpenID Connect provider — as well as with a password. An
-  app has the page when its routing names a `signin` listener (`signin: {type:
-  signin}`), the way a service is on the Service Configuration page when the routing
-  names its listener; an app without one has no page and offers no provider.
-  The page then shows the redirect address to
-  register with the provider (`<the app's address>/_dd/signin/<provider>/callback`) and takes
-  the client ID and secret, kept sealed with the service settings. Once a provider is
-  switched on, the sign-in and sign-up pages offer "Continue with …". Accounts are matched by the email the provider says it verified;
-  an unverified one is refused. Someone new gets an account where the app takes
-  sign-ups; an account that already existed keeps its password, which is asked for
-  once before the provider is joined to it (the app never checked who made the
-  account), and after that its holder chooses either way at every sign-in. Admins are refused:
-  they use their own sign-in links. The server calls a provider over https only, and
-  never an address inside its own network.
+- **Sign-in providers** (`/admin/sign-in`): the framework's signin package, taken by an
+  app whose routing names a `signin` listener (the listeners repository's, which speaks
+  to the provider); in the menu as Sign-in. The handler keeps nothing of it; on a
+  node's start it moves the providers an owner set up on its page of before (the
+  settings of `signin:<provider>`) to the package's `DdSignin`. The identities made
+  then (`dd_identities`) are the package's `DdSigninIdentity`.
 - **The admin link** for an app's first admin: `caddy admin-link --token-key FILE
   --login EMAIL --base-url URL [--connect URL]` asks the app (at `--connect` when the
   base URL's host does not reach it) for a `DdAdminLink` that enters, through the
