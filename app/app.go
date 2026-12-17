@@ -238,9 +238,17 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
-	// The app with the framework's packages it takes, and the classes the
-	// server still keeps of its own.
-	loaded, err := host.Load(cfg.AppDir, schema.String(frameworkModel))
+	// The app with the framework's packages it takes — and those this
+	// hosting gives it: Bot Protection behind the edge's bot defence — and the
+	// classes the server still keeps of its own.
+	man0, err := host.LoadManifest(cfg.AppDir)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.BotDefence != "" {
+		man0.Take("bot_protection")
+	}
+	loaded, err := man0.Load(schema.String(frameworkModel))
 	if err != nil {
 		return nil, err
 	}
@@ -301,10 +309,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	}
 	protectAt := ""
 	if cfg.BotDefence != "" {
-		protectAt = protectPath
-		if p, _ := pages.Match(protectPath); p != nil {
-			protectAt = protectPathTaken // the app's own page there stays the app's
-		}
+		protectAt = protectPath // the bot_protection package's page
 	}
 	// The DNS page is there when the routing names a cloudflare listener no
 	// class is routed to (a live app's zone), and is where the zone is set up.
@@ -672,8 +677,6 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 		a.wrap(rq, a.googleAdmin)
 	case path == mediaPath:
 		a.wrap(rq, a.mediaAdmin)
-	case a.protectPath != "" && path == a.protectPath:
-		a.wrap(rq, a.protectionAdmin)
 	case a.dnsPath != "" && path == a.dnsPath:
 		a.wrap(rq, a.dnsAdmin)
 	case path == a.specPath:

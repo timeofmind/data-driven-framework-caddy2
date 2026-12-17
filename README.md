@@ -102,13 +102,13 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
   proof on each sign-up, sign-in and lost-password form. Every page the app draws asks
   for the edge's solver script (`bot_defence`'s path), whatever the theme's layout, so
   a visitor verifies in the background on the first page they open; the framework's
-  scripts solve and send a write again when the edge challenges it. The page lists
-  where the app takes writes (its own forms, each page with a form or action, the JSON
-  API, the media library), all protected; an admin of level 1 or an owner unticks a
-  path, or names another (`*` any one part), for a program that writes and can't solve.
-  The opt-outs are kept in the app's data (`FrameworkBotExempt`, `dd_bot_exempt`),
-  where the hosting reads them for the app's edge site. An app's own page at that path
-  keeps it; the server's is then at `/admin/_bot-protection`.
+  scripts solve and send a write again when the edge challenges it. The page is the
+  framework's `bot_protection` package, which the server gives the app with
+  `bot_defence`: it lists where the app takes writes (each page with something to
+  send, the JSON API), all protected; an admin of level 1 or an owner opts a path out
+  (`*` any one part) for a program that writes and can't solve, and removes it to
+  protect it again. The opt-outs are kept in the app's data (`DdBotExempt`,
+  `dd_bot_exempt`), where the hosting reads them for the app's edge site.
 - **DNS** (`/admin/dns`, with a `cloudflare` listener no class is routed to — a live
   app's `routing/dns.yaml`): in a live app's menu from the start. Until Cloudflare takes
   the zone's settings the page says how to set the domain up there (its DNS at

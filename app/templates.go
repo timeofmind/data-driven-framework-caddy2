@@ -8,7 +8,7 @@ import (
 
 // The server's own pages: the templates of the admin pages it draws for services of
 // its hosting, which the framework's HTML layer knows nothing of (webux.Options.Templates)
-// — the DNS kept at Cloudflare (dns.go) and the edge's bot protection (protection.go).
+// — the DNS kept at Cloudflare (dns.go).
 // A theme replaces one with a file of its name.
 //
 //go:embed templates/*.html
