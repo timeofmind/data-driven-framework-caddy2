@@ -255,3 +255,32 @@ func TestGoogleSettingsMoved(t *testing.T) {
 		}
 	}
 }
+
+// A look an owner committed on the handler's Look & Feel page (_look: words
+// and numbers) is moved to the admin package's DdLook, and laid over the
+// app's pages from there.
+func TestLookSettingsMoved(t *testing.T) {
+	if os.Getenv("DDF_TEST_MYSQL_DSN") != "" {
+		t.Skip("the routed fixture is SQLite")
+	}
+	ctx := context.Background()
+	key := []byte("a-token-key-shared-by-the-nodes")
+	a, _ := newServicesApp(t, servicesFixture(t, true), key)
+	h := a.Reg.MustClass(settingsClassName)
+	for _, row := range [][2]string{{"words", `{"scheme":"dark"}`}, {"numbers", `{"radius":0.5}`}} {
+		if err := h.Save(ctx, h.New(map[string]any{"listener": "_look", "setting": row[0], "value": row[1]})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	moveStoredSettings(ctx, a.Reg, key, a.log)
+	look, err := a.Reg.Single(ctx, "DdLook")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if look.String("words") != `{"scheme":"dark"}` || look.String("numbers") != `{"radius":0.5}` {
+		t.Errorf("the look after the move: %v", look.Values)
+	}
+	if left, _ := h.List(ctx, runtime.Query{Where: []runtime.Cond{runtime.Eq("listener", "_look")}}); len(left) != 0 {
+		t.Errorf("%d _look rows left", len(left))
+	}
+}

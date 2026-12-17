@@ -29,12 +29,14 @@ func moveStoredSettings(ctx context.Context, reg *runtime.Registry, tokenKey []b
 		return
 	}
 	agent := map[string]string{}
-	var agentRows []*runtime.Record
+	var agentRows, lookRows []*runtime.Record
 	for _, r := range recs {
 		ln, st, v := r.String("listener"), r.String("setting"), r.String("value")
 		switch {
 		case ln == "_agent":
 			agent[st], agentRows = v, append(agentRows, r)
+		case ln == "_look":
+			lookRows = append(lookRows, r)
 		case ln == "_services":
 			moved := h.New(map[string]any{"listener": st, "setting": "type", "value": v})
 			if err := h.Save(ctx, moved); err != nil && !strings.Contains(strings.ToLower(err.Error()), "unique") {
@@ -58,6 +60,9 @@ func moveStoredSettings(ctx context.Context, reg *runtime.Registry, tokenKey []b
 	}
 	if len(agentRows) > 0 {
 		moveAgentSettings(ctx, reg, h, agent, agentRows, log)
+	}
+	if len(lookRows) > 0 {
+		moveLookSettings(ctx, reg, h, lookRows, log)
 	}
 	var signinRows []*runtime.Record
 	for _, r := range recs {
@@ -263,6 +268,36 @@ func moveCheckoutSettings(ctx context.Context, reg *runtime.Registry, h *runtime
 	for _, r := range rows {
 		if err := h.Delete(ctx, r.ID()); err != nil && !errors.Is(err, runtime.ErrNotFound) {
 			log.Warn("a Payment Checkout setting was moved and its old row could not be removed", "setting", r.String("setting"), "error", err)
+		}
+	}
+}
+
+// moveLookSettings brings the look an owner committed on the handler's Look &
+// Feel page (the settings of _look: words and numbers, each a JSON object) to
+// the admin package's record (DdLook), which keeps them in the same form, and
+// takes the old rows away.
+func moveLookSettings(ctx context.Context, reg *runtime.Registry, h *runtime.Handle, rows []*runtime.Record, log *slog.Logger) {
+	look, err := reg.Class("DdLook")
+	if err != nil {
+		return // no admin package: nothing to lay it over
+	}
+	rec, err := reg.Single(ctx, "DdLook")
+	if err != nil {
+		log.Warn("the committed look could not be moved", "error", err)
+		return
+	}
+	for _, r := range rows {
+		if st := r.String("setting"); (st == "words" || st == "numbers") && rec.String(st) == "" {
+			rec.Values[st] = r.String("value")
+		}
+	}
+	if err := look.Save(ctx, rec); err != nil {
+		log.Warn("the committed look could not be moved", "error", err)
+		return
+	}
+	for _, r := range rows {
+		if err := h.Delete(ctx, r.ID()); err != nil && !errors.Is(err, runtime.ErrNotFound) {
+			log.Warn("a look setting was moved and its old row could not be removed", "setting", r.String("setting"), "error", err)
 		}
 	}
 }
