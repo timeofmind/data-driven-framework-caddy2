@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -19,15 +18,14 @@ import (
 	"github.com/timeofmind/data-driven-framework-go/ux"
 )
 
-// Service Configuration: the admin page every app has, where the services
-// its routing names (payments, mail, a bucket, a language model) are given
-// the settings and keys their listeners need. The routing file says which
-// listeners an app uses and what it can say in the open (a bucket's name,
-// a sender address); what it leaves out — a secret above all — an admin
-// supplies here. The values live in the framework's FrameworkServiceSetting
-// class (secrets sealed under the token key, seal.go), the listener is
-// opened again with them at once (and at every start), and what was parked
-// for it while it waited is delivered.
+// Service Configuration is the framework's admin package's page (its docs/
+// service-configuration.md): the listeners' settings are the rows of its
+// DdServiceSetting, which every node opens the listeners with. What is left
+// here, until Payment Checkout, the Sales Agent, DNS, Google and sign-in are
+// packages (H4 of the framework's app-features-as-yaml.md), is what those
+// pages of the handler's keep in the same rows — their own settings under
+// made-up names (_checkout, _agent, _google_search), and a listener's that
+// they set — and the cards they draw of their services.
 
 const servicesPath = "/admin/services"
 
@@ -68,13 +66,6 @@ type providerView struct {
 
 type fixedSetting struct{ Name, Value string }
 
-// settled reports a service that runs with nothing an owner must give and
-// nothing an owner has given: every setting it does not open without, the
-// app's routing gave. Service Configuration leaves it out.
-func (sv serviceView) settled() bool {
-	return sv.Problem == "" && !sv.Waiting && len(sv.Fields) == 0 && len(sv.Providers) == 0 && !sv.AdvancedOpen
-}
-
 // currenciesText is a provider's currencies as the card shows them: the
 // codes, then the note; "" when the directory says nothing.
 func currenciesText(p *flow.Provider) string {
@@ -91,35 +82,21 @@ func currenciesText(p *flow.Provider) string {
 	return "Currencies: " + s
 }
 
-type servicesPage struct {
-	Message, Error   string
-	NoKey            bool
-	Services         []serviceView
-	Quiet            bool   // services run that the page leaves out: the app has services, and none needs anything
-	Checkout         string // Payment Checkout, where the payment (and shipping) services are
-	CheckoutShipping bool
-	Agent            string       // Sales Agent, where the agent's language model is
-	Unused           []unusedView // the kinds of service the server offers, to activate under a name
-	UnusedOpen       bool         // the list is shown open (a form in it was refused)
-}
-
 func (a *App) settingsClass() *runtime.Handle { return a.Reg.MustClass(settingsClassName) }
 
-// settingsClassName is the framework's class of stored service settings.
-const settingsClassName = "FrameworkServiceSetting"
+// settingsClassName is the admin package's class of the listeners'
+// settings, one row per listener and setting (settings_rows).
+const settingsClassName = "DdServiceSetting"
 
-// configurable names the services the page holds, sorted: the routing's
-// destinations (not a source — a source's settings are the routing file's)
-// whose type is public in the directory, and the services an owner
-// activated that the routing does not name yet (unused.go).
+// configurable names the services the handler's pages hold cards of,
+// sorted: the routing's destinations (not a source — a source's settings
+// are the routing file's) whose type is public in the directory.
 func (a *App) configurable() []string {
-	return configurableOf(a.Reg.Routing, a.activatedServices())
+	return configurableOf(a.Reg.Routing)
 }
 
-// configurableOf is configurable for a routing and the services owners
-// activated that it does not name (activatedOf): the page's services, and
-// the services command's.
-func configurableOf(rt *routing.Routing, activated map[string]string) []string {
+// configurableOf is configurable for a routing.
+func configurableOf(rt *routing.Routing) []string {
 	sources := map[string]bool{}
 	for _, r := range rt.Routes {
 		sources[r.Source] = true
@@ -133,9 +110,6 @@ func configurableOf(rt *routing.Routing, activated map[string]string) []string {
 		if info, ok := infos[cfg.Type]; !ok || info.Private || cfg.Type == flow.SigninType || cfg.Type == googleType { // signin and google have their own pages
 			continue
 		}
-		out = append(out, name)
-	}
-	for name := range activated {
 		out = append(out, name)
 	}
 	sort.Strings(out)
@@ -217,8 +191,8 @@ func infosByType() map[string]flow.Info {
 	return out
 }
 
-// storedSettings reads what admins stored for every listener, unsealed, and
-// which of them are secrets. A table not there yet (a database before its
+// storedSettings reads what admins stored for every listener, a secret
+// opened, and which of them are secrets. A table not there yet (a database before its
 // first Prepare) reads as nothing stored.
 func storedSettings(ctx context.Context, reg *runtime.Registry, tokenKey []byte, log *slog.Logger) (map[string]map[string]string, map[string]map[string]bool) {
 	return storedSettingsFrom(ctx, reg, tokenKey, log, false)
@@ -249,32 +223,19 @@ func storedSettingsFrom(ctx context.Context, reg *runtime.Registry, tokenKey []b
 			values[ln] = map[string]string{}
 			secrets[ln] = map[string]bool{}
 		}
-		v, err := unseal(tokenKey, r.String("value"))
-		if err != nil {
-			log.Error("a stored service setting cannot be read", "listener", ln, "setting", st, "error", err)
-			continue
-		}
-		values[ln][st] = v
-		if r.Bool("secret") {
+		v := r.String("value")
+		if sv := r.String("secret_value"); sv != "" {
+			opened, err := reg.Unseal(sv)
+			if err != nil {
+				log.Error("a stored service setting cannot be read", "listener", ln, "setting", st, "error", err)
+				continue
+			}
+			v = opened
 			secrets[ln][st] = true
 		}
+		values[ln][st] = v
 	}
 	return values, secrets
-}
-
-// reopenStored opens again, at the start, every destination that has
-// settings stored for it — before the templates are checked and anything
-// is asked, so a listener that only opens with its stored key is open by then.
-func reopenStored(ctx context.Context, reg *runtime.Registry, tokenKey []byte, log *slog.Logger) {
-	values, _ := storedSettings(ctx, reg, tokenKey, log)
-	for name, s := range values {
-		if _, ok := reg.Routing.Listeners[name]; !ok {
-			continue
-		}
-		if err := reg.Reopen(ctx, name, s); err != nil {
-			log.Warn("a destination does not open with its stored settings; what flows to it is parked", "listener", name, "error", err)
-		}
-	}
 }
 
 // settingsEvery is how often a node reads the stored settings again by
@@ -282,11 +243,10 @@ func reopenStored(ctx context.Context, reg *runtime.Registry, tokenKey []byte, l
 // cluster and is told of no change.
 var settingsEvery = 30 * time.Second
 
-// watchSettings keeps the node's destinations opened with the settings
-// stored: a save on the Service Configuration page reopens a destination on
-// the node that served it, and the app's other nodes reopen it as the saved
-// setting reaches them (the data view's notice of it, its own or a peer's).
-// A preview sharing the database learns of it on the timer.
+// watchSettings keeps what the handler's pages read of the stored settings
+// current on this node: as a saved setting reaches it (the data view's
+// notice, its own or a peer's), and on the timer for a preview sharing the
+// database. The listeners themselves the framework opens with the rows.
 func (a *App) watchSettings() {
 	t := time.NewTicker(settingsEvery)
 	defer t.Stop()
@@ -310,9 +270,7 @@ func (a *App) watchSettings() {
 	}
 }
 
-// syncSettings opens again every destination whose stored settings differ
-// from those it was last opened with. A setting that cannot be read was
-// logged at the start, and is not logged again on every pass.
+// syncSettings reads the handler's pages' own settings again.
 func (a *App) syncSettings(ctx context.Context) { a.syncSettingsFrom(ctx, false) }
 
 // syncSettingsFrom is syncSettings with the settings read from memory: for
@@ -324,147 +282,7 @@ func (a *App) syncSettingsFrom(ctx context.Context, memory bool) {
 	values, _ := storedSettingsFrom(ctx, a.Reg, a.cfg.TokenKey, slog.New(slog.DiscardHandler), memory)
 	a.setCheckoutValues(values[checkoutSettings])
 	a.setAgentValues(values[agentSettings])
-	a.setActivated(values[activatedSettings])
 	a.setGoogleSearchValues(values[googleSearchSettings])
-	for name, cfg := range a.Reg.Routing.Listeners {
-		if !a.Reg.Reopenable(name) {
-			continue
-		}
-		if sameSettings(a.Reg.Settings(name), withStored(cfg.Settings, values[name])) {
-			continue
-		}
-		if err := a.reopen(ctx, name, values[name]); err != nil {
-			a.log.Warn("a service's settings changed on another node; it does not open with them", "listener", name, "error", err)
-			continue
-		}
-		a.log.Info("a service's settings changed on another node; opened with them", "listener", name)
-	}
-}
-
-// withStored is the routing's settings with the stored ones filling what
-// the routing does not give (as the registry merges them).
-func withStored(routed, stored map[string]string) map[string]string {
-	out := map[string]string{}
-	for k, v := range stored {
-		if v != "" {
-			out[k] = v
-		}
-	}
-	for k, v := range routed {
-		out[k] = v
-	}
-	return out
-}
-
-func sameSettings(x, y map[string]string) bool {
-	if len(x) != len(y) {
-		return false
-	}
-	for k, v := range x {
-		if w, ok := y[k]; !ok || w != v {
-			return false
-		}
-	}
-	return true
-}
-
-// services serves the page and its saves: admins only, with the authority
-// the section asks for.
-func (a *App) services(rq *request) error {
-	if ok, err := a.adminSection(rq, servicesPath); !ok {
-		return err
-	}
-	pg := servicesPage{NoKey: len(a.cfg.TokenKey) == 0}
-	if rq.r.Method == http.MethodPost {
-		rq.r.ParseForm()
-		// Activating or deactivating a service (unused.go) …
-		handled, anchor, msg, err := a.serviceChoice(rq)
-		where := "?done=" + url.QueryEscape(msg) + "#" + url.PathEscape(anchor)
-		if handled {
-			pg.UnusedOpen = err != nil
-		} else { // … or a service's own card
-			name := rq.r.PostFormValue("listener")
-			if a.Reg.Routing.NotAdmins[name] {
-				return errStatus(http.StatusBadRequest, "That service is not configured here")
-			}
-			for _, sv := range a.serviceViews(rq.ctx()) {
-				if sv.Name == name && sv.settled() {
-					// not on the page: the app's permanent configuration (its logging),
-					// which an admin does not change by posting to it either
-					return errStatus(http.StatusBadRequest, "That service is not configured here")
-				}
-			}
-			if err = a.saveService(rq, name); err != nil {
-				var he *httpError
-				if !errors.As(err, &he) {
-					err = fmt.Errorf("%s: %w", name, err)
-				}
-			}
-			where = "?saved=" + url.QueryEscape(name) + "#svc-" + url.PathEscape(name)
-		}
-		var he *httpError
-		switch {
-		case errors.As(err, &he):
-			return err
-		case err != nil:
-			pg.Error = err.Error()
-		default:
-			http.Redirect(rq.w, rq.r, a.url(servicesPath)+where, http.StatusSeeOther)
-			return nil
-		}
-	} else {
-		// what another node saved, before this one shows its state
-		a.syncSettings(rq.ctx())
-		pg.Message = rq.r.URL.Query().Get("done")
-	}
-	if saved := rq.r.URL.Query().Get("saved"); rq.r.Method != http.MethodPost && saved != "" {
-		cfg, routed, ok := a.serviceCfg(saved)
-		values, _ := storedSettings(rq.ctx(), a.Reg, a.cfg.TokenKey, a.log)
-		switch err := a.serviceProblem(cfg, routed, values[saved]); {
-		case !ok:
-		case err != nil:
-			pg.Message = fmt.Sprintf("Saved %s. It is still not configured: %v", saved, err)
-		case !routed:
-			pg.Message = fmt.Sprintf("Saved %s: configured. Next step: ask your app developer to hook it up.", saved)
-		default:
-			pg.Message = fmt.Sprintf("Saved %s: configured and running.", saved)
-		}
-	}
-	pay, ship := a.commerceListeners()
-	held := map[string]bool{}
-	for _, n := range append(append([]string(nil), pay...), ship...) {
-		held[n] = true
-	}
-	agents := map[string]bool{}
-	if a.agentPath != "" {
-		pg.Agent = a.url(a.agentPath)
-		for _, n := range a.agentListeners() {
-			agents[n] = true
-		}
-	}
-	for _, sv := range a.serviceViews(rq.ctx()) {
-		if (len(pay) > 0 && held[sv.Name]) || agents[sv.Name] {
-			continue // on Payment Checkout, or Sales Agent
-		}
-		if a.Reg.Routing.NotAdmins[sv.Name] {
-			pg.Quiet = true // marked admin: hidden by the routing: never an admin's to see or change
-			continue
-		}
-		if sv.settled() {
-			// Running, and nothing an owner must give: what it needs the app's routing
-			// gave (the logging every app has, a fetcher of pictures). That is the
-			// app's permanent configuration, not the owner's to touch: not on the page.
-			pg.Quiet = true
-			continue
-		}
-		pg.Services = append(pg.Services, sv)
-	}
-	if len(pay) > 0 {
-		pg.Checkout, pg.CheckoutShipping = a.url(a.checkoutPath), len(ship) > 0
-	}
-	pg.Unused = a.unusedKinds()
-	a.site.Render(a.webRequest(rq), "services", "Service Configuration", pg)
-	return nil
 }
 
 // serviceViews builds the page's sections from the routing, the directory
@@ -474,13 +292,13 @@ func (a *App) serviceViews(ctx context.Context) []serviceView {
 	values, secrets := storedSettings(ctx, a.Reg, a.cfg.TokenKey, a.log)
 	var out []serviceView
 	for _, name := range a.configurable() {
-		cfg, routed, _ := a.serviceCfg(name)
+		cfg := a.Reg.Routing.Listeners[name]
 		info := infos[cfg.Type]
-		sv := serviceView{Name: name, Type: cfg.Type, Summary: info.Summary, Waiting: !routed}
-		if err := a.serviceProblem(cfg, routed, values[name]); err != nil {
+		sv := serviceView{Name: name, Type: cfg.Type, Summary: info.Summary}
+		if err := a.Reg.Unconfigured(name); err != nil {
 			sv.Problem = err.Error()
 		}
-		merged := a.serviceSettings(name, routed, values[name])
+		merged := a.Reg.Settings(name)
 		providers, fixed := providersOf(info, cfg, merged)
 		sv.ProvidersFixed = fixed
 		derived := len(info.Providers) > 0 && !fixed
@@ -657,7 +475,7 @@ func (a *App) saveService(rq *request, name string) error { return a.saveService
 // store keeps a payment listener's currency).
 func (a *App) saveServiceExcept(rq *request, name string, except map[string]bool) error {
 	infos := infosByType()
-	cfg, routed, ok := a.serviceCfg(name)
+	cfg, ok := a.Reg.Routing.Listeners[name]
 	if !ok {
 		return errStatus(http.StatusBadRequest, "No such service")
 	}
@@ -671,8 +489,8 @@ func (a *App) saveServiceExcept(rq *request, name string, except map[string]bool
 	info := infos[cfg.Type]
 	f := rq.r.PostForm
 	ctx := rq.ctx()
-	stored0, _ := storedSettings(ctx, a.Reg, a.cfg.TokenKey, a.log)
-	merged := a.serviceSettings(name, routed, stored0[name])
+	merged := a.Reg.Settings(name)
+
 	providers, fixed := providersOf(info, cfg, merged)
 	derived := len(info.Providers) > 0 && !fixed
 	settings := listenerSettings(info, derived)
@@ -744,12 +562,6 @@ func (a *App) saveServiceExcept(rq *request, name string, except map[string]bool
 			keep("providers", strings.Join(names, ", "))
 		}
 	}
-	if !routed {
-		// Only activated: not part of the running app, so there is nothing
-		// to open again. Its settings are kept for when it is hooked up.
-		a.log.Info("an activated service was given settings", "service", name, "by", rq.p.ID)
-		return nil
-	}
 	// The stored settings are the truth: the destination opens with them,
 	// or is left waiting with the reason, which the page shows.
 	values, _ := storedSettings(ctx, a.Reg, a.cfg.TokenKey, a.log)
@@ -779,13 +591,9 @@ func withChanges(stored map[string]string, changed map[string]*string) map[strin
 }
 
 func (a *App) storeSetting(ctx context.Context, by int64, name, setting, value string, secret bool) error {
-	h := a.settingsClass()
-	if secret {
-		sealed, err := seal(a.cfg.TokenKey, value)
-		if err != nil {
-			return fmt.Errorf("%s cannot be kept: %w (the server needs a token_key_file)", setting, err)
-		}
-		value = sealed
+	h, err := a.Reg.Class(settingsClassName)
+	if err != nil {
+		return fmt.Errorf("%s cannot be kept: the app has no admin area (no accounts)", setting)
 	}
 	rec, err := h.First(ctx, runtime.Query{Where: []runtime.Cond{runtime.Eq("listener", name), runtime.Eq("setting", setting)}})
 	if errors.Is(err, runtime.ErrNotFound) {
@@ -793,11 +601,20 @@ func (a *App) storeSetting(ctx context.Context, by int64, name, setting, value s
 	} else if err != nil {
 		return err
 	}
-	rec.Values["value"] = value
+	// a secret is kept sealed by the framework (a secret slot), never in the open column
+	if secret {
+		rec.Values["value"], rec.Values["secret_value"] = nil, value
+	} else {
+		rec.Values["value"], rec.Values["secret_value"] = value, nil
+	}
 	rec.Values["secret"] = secret
-	rec.Values["updated_by"] = by
-	rec.Values["updated_at"] = time.Now().UTC().Format(timeLayout)
-	return h.Save(ctx, rec)
+	if err := h.Save(ctx, rec); err != nil {
+		if errors.Is(err, runtime.ErrNoSealKey) {
+			return fmt.Errorf("%s cannot be kept: %w (the server needs a token_key_file)", setting, err)
+		}
+		return err
+	}
+	return nil
 }
 
 func (a *App) forgetSetting(ctx context.Context, name, setting string) error {

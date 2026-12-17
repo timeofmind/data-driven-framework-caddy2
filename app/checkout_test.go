@@ -239,7 +239,7 @@ func TestAmazonPayPolicy(t *testing.T) {
 	a, srv := newServicesApp(t, dir, []byte("a-token-key-shared-by-the-nodes"))
 	b := newBrowser(t, srv)
 	b.signup("admin@example.com", "Admin")
-	if _, sb, _ := b.get("/admin/services"); strings.Contains(sb, `id="svc-pay"`) || strings.Contains(sb, `id="svc-pay-amazonpay"`) || !strings.Contains(sb, `href="/admin/checkout"`) {
+	if _, sb, _ := b.get("/admin/services"); strings.Contains(sb, `href="/admin/services/pay"`) {
 		t.Errorf("Service Configuration leaves the processors to Payment Checkout:\n%s", sb)
 	}
 	_, body, _ := b.get("/admin/checkout")

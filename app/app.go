@@ -261,12 +261,13 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		return nil, fmt.Errorf("datadriven: database: %w", err)
 	}
 	node, err := host.OpenNode(ctx, loaded, rt, host.NodeOptions{Driver: cfg.Driver, DSN: cfg.DSN, Staging: cfg.Staging != "", BaseURL: cfg.BaseURL,
-		NoView: cfg.NoView, NoTimers: cfg.NoTimers, LogDir: cfg.LogDir, LogMemory: cfg.LogMemory, LogDisk: cfg.LogDisk, Cluster: cfg.Cluster, Logger: cfg.Logger})
+		NoView: cfg.NoView, NoTimers: cfg.NoTimers, LogDir: cfg.LogDir, LogMemory: cfg.LogMemory, LogDisk: cfg.LogDisk, Cluster: cfg.Cluster, Logger: cfg.Logger,
+		SealKey: string(cfg.TokenKey)})
 	if err != nil {
 		return nil, err
 	}
 	reg := node.Reg
-	reopenStored(ctx, reg, cfg.TokenKey, cfg.Logger)
+	moveStoredSettings(ctx, reg, cfg.TokenKey, cfg.Logger)
 	if err := node.Start(ctx); err != nil {
 		node.Close()
 		return nil, err
@@ -284,10 +285,6 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		}
 	}
 	a.signer = ux.NewSigner(key)
-	if p, _ := pages.Match(servicesPath); p != nil {
-		cancel()
-		return nil, fmt.Errorf("%s: the path %s is the server's own (Service Configuration)", p.File, servicesPath)
-	}
 	if p, _ := pages.Match(mediaPath); p != nil {
 		cancel()
 		return nil, fmt.Errorf("%s: the path %s is the server's own (Media)", p.File, mediaPath)
@@ -486,7 +483,6 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		values, _ := storedSettings(ctx, a.Reg, a.cfg.TokenKey, slog.New(slog.DiscardHandler))
 		a.setCheckoutValues(values[checkoutSettings])
 		a.setAgentValues(values[agentSettings])
-		a.setActivated(values[activatedSettings])
 	}
 	a.Reg.Compose = a.composeAgent
 	go a.watchSettings()
@@ -640,8 +636,6 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 		a.payHook(w, r, strings.TrimPrefix(path, payHookPath))
 	case strings.HasPrefix(path, payPath+"/"):
 		a.wrap(rq, func(rq *request) error { return a.pay(rq, strings.TrimPrefix(path, payPath)) })
-	case path == servicesPath:
-		a.wrap(rq, a.services)
 	case a.checkoutPath != "" && path == a.checkoutPath:
 		a.wrap(rq, a.checkout)
 	case a.agentPath != "" && path == a.agentPath:

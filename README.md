@@ -51,15 +51,12 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
 - **The look vocabulary** at `GET /api/v1/_look`: the styles each type of view takes and
   what an arrangement can hold, as data (`ux.Look`, what `ddframework look --json` prints).
 - **An admin backend in every app**, with the **Service Configuration** page at
-  `/admin/services` (admins only; "Admin" in the default layout): the destinations the
-  app's routing names — payments, mail, a bucket, a language model — each with the
-  settings its listener type takes, drawn from the directory. What the routing file
-  leaves out, above all the secrets, an admin supplies here; the values are kept in the
-  framework class `FrameworkServiceSetting` (secrets sealed under `token_key_file`),
-  the listener is opened again with them at once and at every start, and what was parked
-  for it while it waited is delivered. A destination without all its settings no longer
-  keeps the app from starting: it waits, parking what flows to it. See the framework's
-  `docs/service-configuration.md`.
+  `/admin/services`: the framework's admin package's pages. The listeners' settings are its
+  `DdServiceSetting` rows (`settings_rows`), secrets sealed with the node's key (the
+  handler gives `token_key_file`'s as `host.NodeOptions.SealKey`), and every node opens the
+  listeners with them (the framework). Settings the handler had sealed itself, and the
+  services an owner had set up under `_services`, are moved once as a node starts
+  (`settingsmove.go`). See the framework's `docs/service-configuration.md`.
 - **Times**: every datetime is a moment, kept in UTC and shown and typed in each
   viewer's own zone (the framework's `docs/data-model.md`, *Times*); there is nothing to
   configure. The API gives a moment as ISO 8601 UTC (`2026-12-02T02:00:00Z`) and reads a
@@ -111,7 +108,7 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
   app's `routing/dns.yaml`): in a live app's menu from the start. Until Cloudflare takes
   the zone's settings the page says how to set the domain up there (its DNS at
   Cloudflare, an API token for the zone alone) and asks for the zone and the token
-  itself — Service Configuration's authority, kept sealed where that page keeps them,
+  itself — Service Configuration's authority, kept sealed in the settings rows,
   and Cloudflare is asked at once whether it takes them. Then it shows the zone's
   records as Cloudflare holds them, read on each visit, and adds, edits and deletes
   them there; the listener's `records` (what the app
@@ -120,19 +117,9 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
   action: `verify`, `list`, `put`, `delete`, `check`, `fulfil`), each once (`FrameworkDnsAdded`, `dd_dns_added`), so one an admin
   deleted is offered, not added back. An app's own page at that path keeps it; the
   server's is then at `/admin/_dns`.
-- **Unused services** (on Service Configuration, closed until opened): every kind of
-  service the server was built with that an owner has something to give (a key, an
-  address), which they can activate for the app — the same kind more than once; the
-  server names it (the kind, then `<kind>_2`: an owner is not asked for a name)
-  (`unused.go`). A running service with nothing an owner must give — what it needs, the
-  routing gave: the logging every built app has, a fetcher of pictures — is the app's
-  permanent configuration and is not on the page at all (`caddy services` still lists it);
-  one the routing marks `admin: hidden` never is, whatever its state. An activated service has its
-  card, to be given its keys in advance; they are stored with the app's other settings,
-  for every node. Nothing is sent to it and it is not part of the running app: the page
-  says the next step is the app developer's, who hooks it up by naming it in the routing
-  (`<name>: {type: <kind>}`) and saying what flows to it. It then opens with the settings
-  the owner stored.
+- **Services set up before the app uses them**: on Service Configuration (the admin
+  package's `DdServiceSetup`): a kind and a name; it waits, given its settings, until the
+  routing names it. `caddy services` (`host.Services`) reports them for the builder.
 - **The services report** for whoever writes the app's routing (an app builder):
   `caddy services --app DIR [--dsn DSN] [--json]` (or `app.Services`) lists each service
   as Service Configuration has it — its kind; in the routing, or activated and waiting to

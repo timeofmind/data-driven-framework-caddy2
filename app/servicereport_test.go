@@ -2,15 +2,19 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/timeofmind/data-driven-framework-go/runtime"
 )
 
-// The services report says what the page has: a service an owner activated
+// The services report says what the page has: a service an owner set up
 // and gave its keys waits to be hooked up, a secret's value is never in it,
 // and a routed service still without its key says so.
 func TestServicesReport(t *testing.T) {
@@ -22,11 +26,26 @@ func TestServicesReport(t *testing.T) {
 	a, srv := newServicesApp(t, dir, key)
 	b := newBrowser(t, srv)
 	b.signup("admin@example.com", "Admin")
-	if code, body, _ := b.post("/admin/services", url.Values{"op": {"activate"}, "type": {"elasticsearch"}}); code != http.StatusSeeOther {
-		t.Fatalf("activate: %d %s", code, extractAlert(body))
+	// an owner sets up a service before the app uses it, and gives it its keys
+	ctx := context.Background()
+	a.Reg.AskDue(ctx, time.Now().Add(time.Hour))
+	var kind []*runtime.Record
+	for i := 0; i < 100 && len(kind) == 0; i++ {
+		kind, _ = a.Reg.MustClass("DdServiceKind").List(ctx, runtime.Query{Where: []runtime.Cond{runtime.Eq("type", "elasticsearch")}})
+		time.Sleep(20 * time.Millisecond)
 	}
-	if code, body, _ := b.post("/admin/services", url.Values{"listener": {"elasticsearch"}, "s_url": {"https://logs.example:9200"}, "s_api_key": {"k-secret-123"}, "s_index": {"walks"}}); code != http.StatusSeeOther {
-		t.Fatalf("its settings: %d %s", code, extractAlert(body))
+	if len(kind) != 1 {
+		t.Fatal("elasticsearch is not offered to set up")
+	}
+	if code, body, _ := b.post("/admin/services", url.Values{"_view": {"services_setup"}, "kind_id": {fmt.Sprint(kind[0].ID())}, "name": {"elasticsearch"}}); code != http.StatusSeeOther {
+		t.Fatalf("set up: %d %s", code, extractAlert(body))
+	}
+	rows := a.Reg.MustClass("DdServiceSetting")
+	for _, v := range []map[string]any{{"listener": "elasticsearch", "setting": "url", "value": "https://logs.example:9200"}, {"listener": "elasticsearch", "setting": "index", "value": "walks"},
+		{"listener": "elasticsearch", "setting": "api_key", "secret": true, "secret_value": "k-secret-123"}} {
+		if err := rows.Save(ctx, rows.New(v)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	srv.Close()
 	a.Close()

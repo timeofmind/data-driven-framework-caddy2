@@ -118,14 +118,20 @@ func TestDNSPage(t *testing.T) {
 	b := newBrowser(t, srv)
 	b.signup("admin@example.com", "Admin")
 
-	_, body, _ := b.get("/admin/services")
-	if !strings.Contains(body, `name="s_zone"`) || !strings.Contains(body, `name="s_api_token"`) {
+	a.Reg.AskDue(context.Background(), time.Now().Add(time.Hour))
+	for i := 0; i < 100; i++ {
+		if rows, _ := a.Reg.MustClass("DdServiceSetting").List(context.Background(), runtime.Query{Where: []runtime.Cond{runtime.Eq("setting", "api_token")}}); len(rows) > 0 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if rows, _ := a.Reg.MustClass("DdServiceSetting").List(context.Background(), runtime.Query{Where: []runtime.Cond{runtime.Eq("setting", "zone")}}); len(rows) == 0 {
 		t.Fatalf("the zone's settings are asked for on Service Configuration")
 	}
 	if !a.adminSectionShown("/admin/dns") || !a.adminSectionShown("/admin/media") {
 		t.Error("the DNS section is in the menu before the token works: its page is where the zone is set up")
 	}
-	_, body, _ = b.get("/admin/dns")
+	_, body, _ := b.get("/admin/dns")
 	for _, want := range []string{"Not set up yet", "Set up DNS at Cloudflare", "Edit zone DNS", `name="op" value="setup"`, `name="zone"`, `name="api_token" type="password"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page of a zone not set up lacks %q:\n%s", want, body)

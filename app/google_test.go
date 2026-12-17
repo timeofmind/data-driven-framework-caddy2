@@ -240,7 +240,7 @@ func TestGooglePage(t *testing.T) {
 		t.Fatalf("back from Google: %d %s", code, hd.Get("Location"))
 	}
 	st, err := a.settingsClass().First(ctx, runtime.Query{Where: []runtime.Cond{runtime.Eq("listener", "google"), runtime.Eq("setting", "refresh_token")}})
-	if err != nil || !strings.HasPrefix(st.String("value"), sealedPrefix) || strings.Contains(st.String("value"), "the-grant") {
+	if err != nil || !strings.HasPrefix(st.String("secret_value"), "sealed:v1:") || st.Values["value"] != nil || strings.Contains(st.String("secret_value"), "the-grant") {
 		t.Fatalf("the grant, as kept: %v %v", st, err)
 	}
 	// by itself: the stream that is the site's own, and the site verified by its home page's meta tag

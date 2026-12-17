@@ -145,7 +145,7 @@ func TestSigninProviders(t *testing.T) {
 		t.Fatalf("after saving:\n%s", body)
 	}
 	st, err := a.settingsClass().First(ctx, runtime.Query{Where: []runtime.Cond{runtime.Eq("listener", "signin:oidc"), runtime.Eq("setting", "client_secret")}})
-	if err != nil || !strings.HasPrefix(st.String("value"), sealedPrefix) {
+	if err != nil || !strings.HasPrefix(st.String("secret_value"), "sealed:v1:") || st.Values["value"] != nil {
 		t.Fatalf("the secret as kept: %v %v", st, err)
 	}
 	for _, p := range []string{"/login", "/signup"} {

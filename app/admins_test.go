@@ -57,8 +57,8 @@ func TestAdminsPage(t *testing.T) {
 	if code, _, _ := cat.get("/admin/media"); code != http.StatusOK {
 		t.Fatalf("cat at media: %d", code)
 	}
-	if code, _, h := cat.get("/admin/services"); code != http.StatusSeeOther || h.Get("Location") != "/admin/media" {
-		t.Fatalf("cat at services: %d %s", code, h.Get("Location"))
+	if code, _, _ := cat.get("/admin/services"); code == http.StatusOK {
+		t.Fatalf("cat, level 3, at services: %d", code)
 	}
 	if code, _, _ := cat.get("/admin/admins"); code == http.StatusOK {
 		t.Fatal("cat, level 3, at the Admins page")
