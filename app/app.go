@@ -189,9 +189,6 @@ type App struct {
 	// stored settings (syncSettings).
 	settingsMu sync.Mutex
 	// checkout: the Payment Checkout page's own settings (pay.go), as last read.
-	// lookPath is where Look & Feel is ("": the app draws its own frame, which the
-	// style settings do not reach).
-	lookPath string
 	// dataPath is where the Data Manager is.
 	dataPath string
 	// statsPath is where Stats → Server is; logsPath where Logs is ("": the
@@ -205,8 +202,6 @@ type App struct {
 	// waitingPath is where Stats → Waiting saves is (stats.go).
 	waitingPath string
 	google      *googleState
-	lookMu      sync.Mutex
-	look        *lookState
 	// agentPath is where Sales Agent is ("": the app has no support window).
 	agentPath    string
 	agentMu      sync.Mutex
@@ -337,10 +332,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	// style settings are its <html>'s).
 	lookAt := ""
 	if man.Layout != nil {
-		lookAt = lookPath
-		if p, _ := pages.Match(lookPath); p != nil {
-			lookAt = lookPathTaken // the app's own page there stays the app's
-		}
+		lookAt = lookPath // the admin package's page
 	}
 	agentAt := ""
 	if len(agentPages(pages)) > 0 {
@@ -400,7 +392,6 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	a.specPath = specAt
 	a.checkoutPath = checkoutAt
 	a.agentPath = agentAt
-	a.lookPath = lookAt
 	a.dataPath = dataAt
 	a.statsPath, a.logsPath = statsAt, logsAt
 	a.googlePath = googleAt
@@ -452,7 +443,6 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		Engine: a.engine, Name: man.Name, Tagline: man.Tagline, Nav: man.Nav, ThemeDir: man.ThemeDir(), MobileDir: man.MobileDir(), Layout: man.Layout,
 		Signup: a.auth != nil && man.SignupEnabled(), Reset: a.resetEnabled(), Log: cfg.Logger,
 		Upload: a.uploadView, UploadInfo: a.uploadInfo, AdminSections: adminNav(adminSections, specAt, dataAt, statsAt, waitingAt, logsAt, googleAt), AdminNotices: a.adminNotices, AdminSectionShown: a.adminSectionShown,
-		Look:      a.lookOverlay,
 		Analytics: a.analyticsFor,
 		Meta:      a.headMeta,
 		Principal: a.principal, SessionTTL: cfg.SessionTTL, SecureCookies: cfg.SecureCookies, Guests: guests,
@@ -501,7 +491,6 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		values, _ := storedSettings(ctx, a.Reg, a.cfg.TokenKey, slog.New(slog.DiscardHandler))
 		a.setCheckoutValues(values[checkoutSettings])
 		a.setAgentValues(values[agentSettings])
-		a.setLookValues(values[lookSettings])
 		a.setActivated(values[activatedSettings])
 	}
 	a.Reg.Compose = a.composeAgent
@@ -607,10 +596,6 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 		a.node.Health(w, r)
 		return true
 	}
-	if path == lookSheetPath {
-		a.lookSheet(w, r)
-		return true
-	}
 	parts := strings.Split(strings.Trim(path, "/"), "/")
 	// Read your writes across the nodes: the browser carries the newest
 	// version it was answered with (the seen cookie), and a node that has not
@@ -673,8 +658,6 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 		a.wrap(rq, a.checkout)
 	case a.agentPath != "" && path == a.agentPath:
 		a.wrap(rq, a.agent)
-	case a.lookPath != "" && path == a.lookPath:
-		a.wrap(rq, a.lookAdmin)
 	case path == a.dataPath:
 		a.wrap(rq, a.dataAdmin)
 	case path == a.statsPath:

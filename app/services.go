@@ -324,7 +324,6 @@ func (a *App) syncSettingsFrom(ctx context.Context, memory bool) {
 	values, _ := storedSettingsFrom(ctx, a.Reg, a.cfg.TokenKey, slog.New(slog.DiscardHandler), memory)
 	a.setCheckoutValues(values[checkoutSettings])
 	a.setAgentValues(values[agentSettings])
-	a.setLookValues(values[lookSettings])
 	a.setActivated(values[activatedSettings])
 	a.setGoogleSearchValues(values[googleSearchSettings])
 	for name, cfg := range a.Reg.Routing.Listeners {
