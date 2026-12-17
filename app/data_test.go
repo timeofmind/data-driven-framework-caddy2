@@ -91,10 +91,6 @@ func TestDataManager(t *testing.T) {
 		t.Fatalf("a taken value:\n%s", body)
 	}
 
-	// in the Admins page's list of sections, for owners only
-	if _, body, _ := owner.get(adminsPath); !strings.Contains(body, "<td>Data Manager</td><td>owners only (level 0)</td>") {
-		t.Fatalf("the Admins page:\n%s", body)
-	}
 }
 
 // adminNav puts Service Configuration, Specification and the Data Manager under Advanced,

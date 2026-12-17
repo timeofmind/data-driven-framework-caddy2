@@ -214,17 +214,14 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
   Configuration, **Media** (`/admin/media`) and **Admins** (`/admin/admins`) are the
   server's three sections (with **Sign-in**, **Bot Protection** and **DNS** when the app has them, and **Advanced** at the end of the menu, with **Service Configuration** and the **Data Manager** under it), and the app names its own in `admin.yaml` beside `app.yaml`
   (`sections: [{label, path, level}]`; without it, the app's pages under `/admin/`).
-  **Admins** keeps the app's admins and their authority: the `admins` of the server's
-  configuration are the owners (level 0, not changed in the app); others are added on
-  the page by login with a level (1–99, lower is more authority), kept in the app's
-  data (`FrameworkAdmin`), so a change holds on every node with no restart. An account
-  that exists becomes an admin at once; anyone else is one after signing up through
-  their sign-in link. **Admins sign in at a link of their own** (`/_dd/login?k=…`, made
-  on the Admins page; the link is a record of every app's model, `FrameworkAdminLink`,
-  which flows to the app's mail listener like any record routed to mail — by a route the
-  handler gives the class unless the routing has its own): it asks for the
-  password (or lets a new admin set one), is good for 1–365 days (30 by default)
-  counted from the last sign-in through it, and `/login` refuses an admin's account.
+  **Admins** is the framework's admin package's page (`DdAdmin`, taken by every app with
+  accounts): the `admins` of the server's configuration are the owners (level 0, not
+  changed in the app); others are added there by login with a level (1–99, lower is more
+  authority), kept in the app's data, so a change holds on every node with no restart. An
+  account that exists becomes an admin at once; anyone else is invited until they sign up
+  through their sign-in link, and `/login` refuses an admin's account. Admins' sign-in
+  links (`/_dd/login?k=…`, `FrameworkAdminLink`) are being rewritten as the framework's
+  accounts package (H3 of docs/app-features-as-yaml.md): until then no page makes one.
   `caddy admin-link` remains the operator's way in when nobody has a link yet. A section or page that names a `level`
   is for admins whose own level is lower; an admin changes only admins of less
   authority than their own. See "Admins and their levels" in the framework's

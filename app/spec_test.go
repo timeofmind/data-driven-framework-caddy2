@@ -71,7 +71,7 @@ func TestSpecificationPage(t *testing.T) {
 		t.Fatalf("a stranger at the page: %d %s", code, h.Get("Location"))
 	}
 	// An admin of too little authority (level 3; the page asks what Services does) is sent on, and may not save.
-	if code, _, _ := owner.post("/admin/admins", url.Values{"action": {"add"}, "login": {"cat@example.com"}, "level": {"3"}}); code != http.StatusOK {
+	if code, _, _ := owner.post("/admin/admins", url.Values{"_view": {"admins_add"}, "login": {"cat@example.com"}, "level": {"3"}}); code != http.StatusSeeOther {
 		t.Fatalf("adding cat: %d", code)
 	}
 	if code, _, h := cat.get("/admin/specification"); code != http.StatusSeeOther || h.Get("Location") != "/admin/media" {

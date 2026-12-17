@@ -171,7 +171,6 @@ type App struct {
 	// checkoutPath is where Payment Checkout is ("": the app takes no payments).
 	checkoutPath string
 	dns          *dnsState
-	adminMu      sync.Mutex
 	// Sign-in providers (signin.go): where the page is, the providers as
 	// they are set up, their discovery documents; signinHTTP is a test's
 	// client in place of the guarded one.
@@ -181,8 +180,6 @@ type App struct {
 	signinCacheAt int64
 	signinMeta    map[string]*oidcMeta
 	signinHTTP    *http.Client
-	adminCache    map[int64]int
-	adminCacheAt  int64
 	loc           *time.Location
 	signer        *ux.Signer
 	node          *host.Node
@@ -292,13 +289,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		cancel()
 		return nil, fmt.Errorf("%s: the path %s is the server's own (Media)", p.File, mediaPath)
 	}
-	adminsAt := adminsPath
-	if p, _ := pages.Match(adminsPath); p != nil {
-		// An app made before the server had an Admins page may have one of
-		// its own there: it keeps it, and the server's goes beside it.
-		adminsAt = adminsPathTaken
-		cfg.Logger.Warn("the app has a page of its own where the server's Admins page goes; the server's is at "+adminsPathTaken, "page", p.File)
-	}
+	adminsAt := adminsPath // the admin package's page, or the app's own there
 	specAt := specPath
 	if p, _ := pages.Match(specPath); p != nil {
 		specAt = specPathTaken // the app's own page there stays the app's
@@ -702,8 +693,6 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 		a.wrap(rq, a.protectionAdmin)
 	case a.dnsPath != "" && path == a.dnsPath:
 		a.wrap(rq, a.dnsAdmin)
-	case path == a.adminsPath:
-		a.wrap(rq, a.adminsAdmin)
 	case path == a.specPath:
 		a.wrap(rq, a.specAdmin)
 	case path == a.signinPath && a.auth != nil:
@@ -966,8 +955,8 @@ func (a *App) principal(rec *runtime.Record) *runtime.Principal {
 	if a.auth == nil || p.Guest {
 		return p
 	}
-	if level, ok := a.dataAdmins(context.Background())[rec.ID()]; ok && (!p.Admin || level < p.Level) {
-		p.Admin, p.Level = true, level
+	if g := a.Reg.Principal(context.Background(), rec); g.Admin && (!p.Admin || g.Level < p.Level) {
+		p.Admin, p.Level = true, g.Level // kept as data (the admin package's DdAdmin)
 	}
 	if a.admins[strings.ToLower(rec.String(a.auth.Class.Auth.Login))] {
 		p.Admin, p.Level = true, 0

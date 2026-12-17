@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -49,18 +48,6 @@ const (
 
 func (a *App) loginLinks() *runtime.Handle { return a.Reg.MustClass("FrameworkAdminLink") }
 
-// linkDays reads the days a new link should be good for.
-func linkDays(s string) (int, error) {
-	if strings.TrimSpace(s) == "" {
-		return loginLinkDays, nil
-	}
-	n, err := strconv.Atoi(strings.TrimSpace(s))
-	if err != nil || n < 1 || n > loginLinkMaxDays {
-		return 0, fmt.Errorf("A link is good for 1 to %d days after its last use.", loginLinkMaxDays)
-	}
-	return n, nil
-}
-
 // linkExpiry is when a link stops working: its days after its last use.
 func linkExpiry(r *runtime.Record) time.Time {
 	at := r.String("renewed_at")
@@ -78,51 +65,6 @@ func (a *App) linkFor(ctx context.Context, login string) *runtime.Record {
 		return nil
 	}
 	return r
-}
-
-// linkState says, for the Admins page, how a login's link stands.
-func (a *App) linkState(ctx context.Context, login string) string {
-	r := a.linkFor(ctx, login)
-	if r == nil {
-		return "no link"
-	}
-	exp := linkExpiry(r)
-	if time.Now().UTC().After(exp) {
-		return "expired " + exp.Format("2006-01-02")
-	}
-	return fmt.Sprintf("good until %s (%d days after the last sign-in)", exp.Format("2006-01-02"), r.Int("days"))
-}
-
-// newLoginLink makes login a link good for days after each use, in place of
-// any it had, and returns its address — the only time it can be told.
-func (a *App) newLoginLink(rq *request, login string, days int, actor string) (string, error) {
-	ctx := rq.ctx()
-	h := a.loginLinks()
-	if old := a.linkFor(ctx, login); old != nil {
-		if err := h.Delete(ctx, old.ID()); err != nil {
-			return "", err
-		}
-	}
-	key := randomToken()
-	link := a.publicBase(rq) + loginLinkPath + "?k=" + url.QueryEscape(key)
-	rec := h.New(map[string]any{"login": login, "token_hash": tokenHash(key), "days": int64(days),
-		"renewed_at": time.Now().UTC().Format(timeLayout), "made_by": actor})
-	held := strings.Contains(login, "@") && a.linkRouteOpen()
-	if held {
-		// Held for the route that sends it to its admin, and only while a
-		// listener is there to send it: forgotten linkHeld later, or when
-		// they sign in through it if that is sooner. Without such a route the
-		// address is never kept: it is shown once, to the admin who made it.
-		rec.Values["link"] = link
-	}
-	if err := h.Save(ctx, rec); err != nil {
-		return "", err
-	}
-	if held {
-		id := rec.ID()
-		time.AfterFunc(linkHeld, func() { a.forgetLink(context.Background(), id) })
-	}
-	return link, nil
 }
 
 // linkHeld is how long a link's address stays on its record for the route
@@ -160,13 +102,6 @@ func (a *App) forgetOldLinks(ctx context.Context) {
 		if err != nil || time.Since(made) > linkHeld {
 			a.forgetLink(ctx, r.ID())
 		}
-	}
-}
-
-// dropLoginLink ends a login's link (an admin removed).
-func (a *App) dropLoginLink(ctx context.Context, login string) {
-	if old := a.linkFor(ctx, login); old != nil {
-		a.loginLinks().Delete(ctx, old.ID())
 	}
 }
 
@@ -273,13 +208,6 @@ func mailListener(rt *routing.Routing) string {
 		return ""
 	}
 	return names[0]
-}
-
-// linkMailed reports whether a link just made is on its way to its admin:
-// its record holds the address, and the class flows to a listener that is
-// open. Otherwise the link is only shown to the admin who made it.
-func (a *App) linkMailed(r *runtime.Record) bool {
-	return r != nil && r.String("link") != "" && a.linkRouteOpen()
 }
 
 // linkRouteOpen reports whether a link's address would be sent: the class
