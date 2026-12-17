@@ -157,7 +157,6 @@ type App struct {
 	// Admins page is, and the admins kept in the app's data as last read.
 	sections   []ux.Anchor
 	adminsPath string
-	specPath   string // the Specification page (spec.go)
 	// protectPath is where the Bot Protection page is ("": no bot defence).
 	protectPath string
 	// dnsPath is where the DNS page is ("": no zone kept by the server), and
@@ -278,9 +277,6 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	}
 	adminsAt := adminsPath // the admin package's page, or the app's own there
 	specAt := specPath
-	if p, _ := pages.Match(specPath); p != nil {
-		specAt = specPathTaken // the app's own page there stays the app's
-	}
 	// The Sign-in page is there when the routing names a signin listener,
 	// as a service is on the Service Configuration page when the routing
 	// names its listener.
@@ -366,7 +362,6 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		return nil, err
 	}
 	a.sections, a.adminsPath, a.signinPath, a.protectPath, a.dnsPath = adminSections, adminsAt, signinAt, protectAt, dnsAt
-	a.specPath = specAt
 	a.checkoutPath = checkoutAt
 	a.agentPath = agentAt
 	a.statsPath, a.logsPath = statsAt, logsAt
@@ -424,7 +419,6 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		Principal: a.principal, SessionTTL: cfg.SessionTTL, SecureCookies: cfg.SecureCookies, Guests: guests,
 		SolverScript: cfg.BotDefence, ChallengeHeader: challengeHeader, ChallengeValue: challengeValue,
 		Templates: serverTemplates(),
-		Routes:    webux.Routes{Spec: specAt},
 		Watch: func(n int) (<-chan runtime.Notice, func()) {
 			if a.Reg.View == nil {
 				return nil, func() {}
@@ -632,8 +626,6 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 		a.wrap(rq, a.mediaAdmin)
 	case a.dnsPath != "" && path == a.dnsPath:
 		a.wrap(rq, a.dnsAdmin)
-	case path == a.specPath:
-		a.wrap(rq, a.specAdmin)
 	case path == a.signinPath && a.auth != nil:
 		a.wrap(rq, a.signinAdmin)
 	case path == "/signup" && a.auth != nil && (a.man.SignupEnabled() || a.adminSignup(rq) != ""):

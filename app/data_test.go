@@ -151,6 +151,8 @@ func TestDiagramsInTheAdminArea(t *testing.T) {
 		t.Skip("the routed fixture is SQLite")
 	}
 	dir := servicesFixture(t, true)
+	os.MkdirAll(filepath.Join(dir, "spec"), 0o755)
+	os.WriteFile(filepath.Join(dir, "spec", "business-logic.md"), []byte("# The club\n\nIt keeps its **members**.\n"), 0o644)
 	cfg := Config{AppDir: dir, Driver: "sqlite", DSN: filepath.Join(dir, "club.db"), Admins: []string{"admin@example.com"},
 		TokenKey: []byte("0123456789abcdef0123456789abcdef"), Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	a, err := New(context.Background(), cfg)
@@ -185,7 +187,17 @@ func TestDiagramsInTheAdminArea(t *testing.T) {
 	if code != http.StatusOK || !strings.Contains(hdr.Get("Content-Security-Policy"), "frame-ancestors 'self'") || hdr.Get("X-Frame-Options") != "SAMEORIGIN" {
 		t.Fatalf("the frame: %d %v", code, hdr)
 	}
-	if _, body, _ := owner.get(specPath); !strings.Contains(body, `href="/admin/diagrams"`) {
-		t.Errorf("the Specification does not link the diagrams")
+	// the Specification: the app's documents, read only, drawn from their Markdown
+	for i := 0; i < 250; i++ {
+		if _, body, _ = owner.get(specPath); strings.Contains(body, `href="/admin/specification/business-logic"`) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !strings.Contains(body, "The club") {
+		t.Fatalf("the Specification:\n%s", body)
+	}
+	if code, body, _ := owner.get(specPath + "/business-logic"); code != http.StatusOK || !strings.Contains(body, "<strong>members</strong>") || strings.Contains(body, "<textarea") {
+		t.Fatalf("the specification: %d\n%s", code, body)
 	}
 }

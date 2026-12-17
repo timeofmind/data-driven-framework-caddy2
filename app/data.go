@@ -13,6 +13,7 @@ const (
 	// from the Specification.
 	diagramsPath = "/admin/diagrams"
 	dataPath     = "/admin/data"
+	specPath     = "/admin/specification" // the admin package's Specification
 	// dataLevel is the authority the Data Manager asks for: owners (level 0).
 	dataLevel = 1
 )
