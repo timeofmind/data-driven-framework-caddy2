@@ -262,7 +262,7 @@ func TestAmazonPayPolicy(t *testing.T) {
 	if err := a.Reg.Unconfigured("pay"); err != nil {
 		t.Fatalf("the payment listener with amazonpay: %v", err)
 	}
-	if _, _, h := b.get("/"); !strings.Contains(h.Get("Content-Security-Policy"), "script-src 'self' https://static-na.payments-amazon.com") || !strings.Contains(h.Get("Content-Security-Policy"), "frame-src https://www.youtube-nocookie.com https://player.vimeo.com https://static-na.payments-amazon.com") {
+	if _, _, h := b.get("/"); !strings.Contains(h.Get("Content-Security-Policy"), "script-src 'self' https://static-na.payments-amazon.com") || !strings.Contains(h.Get("Content-Security-Policy"), "frame-src 'self' https://www.youtube-nocookie.com https://player.vimeo.com https://static-na.payments-amazon.com") {
 		t.Fatalf("the CSP admits Amazon Pay: %s", h.Get("Content-Security-Policy"))
 	}
 	if code, body, _ := b.post("/admin/checkout", url.Values{"op": {"service"}, "listener": {"pay"}, "s_mode": {"live"}, "use_amazonpay": {"1"}, "s_amazonpay_merchant_id": {"A1M"}, "clear_amazonpay_private_key": {"1"}}); code != http.StatusSeeOther {

@@ -141,7 +141,7 @@ func loadAdminSections(dir string, pages *ux.Site, adminsAt, specAt, signinAt, p
 				if !strings.HasPrefix(p.Path, "/admin/") || strings.Contains(p.Path, "{") || p.Shared || p.ForClass != "" { // a class's page: the Data Manager's links reach it
 					continue
 				}
-				if pth := strings.TrimRight(p.Path, "/"); pth == servicesPath || pth == adminsPath || pth == specPath || pth == signinPath || pth == protectPath || pth == dnsPath || pth == checkoutPath || pth == agentPath || pth == lookPath || pth == dataPath || pth == statsServerPath || pth == waitingPath || pth == logsPath || pth == googlePath {
+				if pth := strings.TrimRight(p.Path, "/"); pth == servicesPath || pth == diagramsPath || pth == adminsPath || pth == specPath || pth == signinPath || pth == protectPath || pth == dnsPath || pth == checkoutPath || pth == agentPath || pth == lookPath || pth == dataPath || pth == statsServerPath || pth == waitingPath || pth == logsPath || pth == googlePath {
 					continue // the app's own page there is reached by its own links
 				}
 				out = append(out, ux.Anchor{Label: p.LabelText(), URL: strings.TrimRight(p.Path, "/"), Level: p.Level})

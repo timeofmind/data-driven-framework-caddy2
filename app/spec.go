@@ -303,7 +303,7 @@ func (a *App) specAdmin(rq *request) error {
 		text = file
 	}
 	pg := specPage{View: "read", HasFile: hasFile, HasDoc: text != "", Ahead: cur != nil && text != file, Text: text,
-		MaxSize: "1 MB", Diagrams: a.url(a.cfg.UMLPath)}
+		MaxSize: "1 MB", Diagrams: a.url(diagramsPath)}
 	_, pg.HasImplementation = specFileText(a.cfg.AppDir, specImplFile)
 	if cur != nil {
 		pg.Version, pg.SavedBy, pg.SavedAt = cur.Int("number"), cur.String("saved_by"), specTime(cur.String("created_at"))

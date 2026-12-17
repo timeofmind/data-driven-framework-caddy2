@@ -143,14 +143,49 @@ func TestAdminSectionRolesLoaded(t *testing.T) {
 	}
 }
 
-// Every app has its diagrams in the admin area, for admins alone, and the
-// Specification page links them.
+// Every app has its diagrams in the admin area, for admins alone: the admin
+// package's pages, each drawn in the frame of its own the page may hold; the
+// framework's own classes are not in them.
 func TestDiagramsInTheAdminArea(t *testing.T) {
-	a, srv := newTestApp(t)
-	if a.cfg.UMLPath != "/admin/diagrams" || !a.cfg.UMLAdmins {
-		t.Fatalf("the diagrams' place: %q, admins only %v", a.cfg.UMLPath, a.cfg.UMLAdmins)
+	if os.Getenv("DDF_TEST_MYSQL_DSN") != "" {
+		t.Skip("the routed fixture is SQLite")
 	}
-	if code, _, _ := newBrowser(t, srv).get("/admin/diagrams"); code == http.StatusOK {
+	dir := servicesFixture(t, true)
+	cfg := Config{AppDir: dir, Driver: "sqlite", DSN: filepath.Join(dir, "club.db"), Admins: []string{"admin@example.com"},
+		TokenKey: []byte("0123456789abcdef0123456789abcdef"), Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	a, err := New(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(a)
+	t.Cleanup(func() { srv.Close(); a.Close() })
+	a.Reg.AskDue(context.Background(), time.Now().Add(time.Hour))
+	if code, _, _ := newBrowser(t, srv).get(diagramsPath); code == http.StatusOK {
 		t.Fatalf("a visitor reads the diagrams: %d", code)
+	}
+	owner := newBrowser(t, srv)
+	owner.signup("admin@example.com", "Owner")
+	var body string
+	for i := 0; i < 250; i++ {
+		if _, body, _ = owner.get(diagramsPath); strings.Contains(body, `href="/admin/diagrams/class"`) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !strings.Contains(body, `href="/admin/diagrams/class"`) || !strings.Contains(body, "Class diagram") {
+		t.Fatalf("the diagrams:\n%s", body)
+	}
+	code, body, hdr := owner.get(diagramsPath + "/class")
+	if code != http.StatusOK || !strings.Contains(body, `data-dd-c="diagram"`) || !strings.Contains(body, "classDiagram") ||
+		strings.Contains(body, "FrameworkFeed") || strings.Contains(body, "DdSession") || strings.Contains(body, "DdService") ||
+		!strings.Contains(hdr.Get("Content-Security-Policy"), "frame-src 'self'") {
+		t.Fatalf("the class diagram: %d %s\n%s", code, hdr.Get("Content-Security-Policy"), body)
+	}
+	code, _, hdr = owner.get("/_dd/diagram.html")
+	if code != http.StatusOK || !strings.Contains(hdr.Get("Content-Security-Policy"), "frame-ancestors 'self'") || hdr.Get("X-Frame-Options") != "SAMEORIGIN" {
+		t.Fatalf("the frame: %d %v", code, hdr)
+	}
+	if _, body, _ := owner.get(specPath); !strings.Contains(body, `href="/admin/diagrams"`) {
+		t.Errorf("the Specification does not link the diagrams")
 	}
 }

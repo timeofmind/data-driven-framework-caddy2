@@ -107,10 +107,6 @@ type Config struct {
 	// origins are trusted with whatever the viewer can see and do. Empty:
 	// no page may frame the app, and its cookies are SameSite=Lax.
 	FramedBy []string
-	// UMLPath serves the app's UML diagrams there ("" = not served);
-	// UMLAdmins limits them to admins.
-	UMLPath   string
-	UMLAdmins bool
 	// Cluster, when set, joins this node to the others (needs LogDir).
 	Cluster *host.ClusterConfig
 
@@ -220,12 +216,6 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		return nil, errors.New("datadriven: app directory is required")
 	}
 	cfg.BasePath = strings.TrimRight(cfg.BasePath, "/")
-	// Every app has its diagrams: where the server names no place for them, they
-	// are in the admin area, for admins alone (linked from Specification).
-	if cfg.UMLPath == "" {
-		cfg.UMLPath, cfg.UMLAdmins = "/admin/diagrams", true
-	}
-	cfg.UMLPath = "/" + strings.Trim(cfg.UMLPath, "/")
 	if cfg.SessionTTL == 0 {
 		cfg.SessionTTL = 30 * 24 * time.Hour
 	}
@@ -664,11 +654,6 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 		a.feedICS(w, r, strings.TrimPrefix(path, strings.TrimRight(feedPage.Path, "/")+"/feed/"))
 	case parts[0] == "api" && len(parts) >= 2 && parts[1] == "v1":
 		a.api(rq, parts[2:])
-	case a.cfg.UMLPath != "" && (path == a.cfg.UMLPath || strings.HasPrefix(path, a.cfg.UMLPath+"/")):
-		a.wrap(rq, func(rq *request) error {
-			a.serveUML(rq, strings.TrimPrefix(path, a.cfg.UMLPath))
-			return nil
-		})
 	default:
 		if p, _ := a.Pages.Match(path); p == nil {
 			return false
@@ -964,6 +949,8 @@ const amazonPayHosts = "https://static-na.payments-amazon.com https://static-eu.
 // and, while Amazon Pay is a processor in use at the payment listener, live
 // and open (ticked and given its keys on Payment Checkout), Amazon Pay's
 // hosts for its button. No page may frame the app's, but those of FramedBy.
+// A page may frame the site's own (frame-src 'self'): the frame a field drawn
+// as: diagram is drawn in, which alone says the site may frame it.
 func (a *App) csp() string {
 	p := a.cspAlone()
 	if a.googleTagOn() { // the Google tag's hosts, only while the tag is on (google.go)
@@ -992,9 +979,9 @@ func (a *App) cspAlone() string {
 		for _, pv := range a.payProviders(name) {
 			if pv.Kind == "amazonpay" {
 				return "default-src 'self'; " + img + " " + amazonPayHosts + "; style-src 'self'; script-src 'self' " + amazonPayHosts +
-					"; frame-src " + videoHosts + " " + amazonPayHosts + "; connect-src 'self' " + amazonPayHosts + "; form-action 'self' " + amazonPayHosts + "; frame-ancestors 'none'; base-uri 'none'"
+					"; frame-src 'self' " + videoHosts + " " + amazonPayHosts + "; connect-src 'self' " + amazonPayHosts + "; form-action 'self' " + amazonPayHosts + "; frame-ancestors 'none'; base-uri 'none'"
 			}
 		}
 	}
-	return "default-src 'self'; " + img + "; style-src 'self'; script-src 'self'; frame-src " + videoHosts + "; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+	return "default-src 'self'; " + img + "; style-src 'self'; script-src 'self'; frame-src 'self' " + videoHosts + "; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 }

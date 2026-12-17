@@ -165,6 +165,10 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
   webhooks: the framework registers for them from what the payment listener's type says,
   so the listener reads the call and each payment it names is asked about at once. A
   processor is told the address when its card is ticked and saved.
+- **Diagrams** (`/admin/diagrams`, linked from the Specification): the framework's admin
+  package's pages (the `uml` directive and `/admin/diagrams/index.json` are gone; the
+  builder reads an app's diagrams with `ddframework diagrams`). The page's policy admits
+  frames of the site's own (`frame-src 'self'`): the frame a diagram is drawn in.
 - **Specification** (`/admin/specification`; `app/spec.go`) is the admin page where the
   app's admins read and edit its business-logic specification: what the app does, in
   plain words, free of how it is built. The app's own `spec/business-logic.md` is the

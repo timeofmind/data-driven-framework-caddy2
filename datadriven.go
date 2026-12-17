@@ -100,11 +100,6 @@ type Handler struct {
 	// screen, or to click or type: origins trusted with whatever the viewer
 	// can see and do. Empty: no page may frame the app.
 	FramedBy []string `json:"framed_by,omitempty"`
-	// UML serves the app's UML diagrams at this path; UMLAdmins limits
-	// them to admins. <path>/index.json answers them all as Mermaid
-	// text in one document, for a tool that draws them itself.
-	UML       string `json:"uml,omitempty"`
-	UMLAdmins bool   `json:"uml_admins,omitempty"`
 	// Cluster joins this node to the others (see host.ClusterConfig).
 	Cluster *host.ClusterConfig `json:"cluster,omitempty"`
 
@@ -148,8 +143,6 @@ func (h *Handler) Provision(ctx caddy.Context) error {
 		BotDefence:       h.BotDefence,
 		BotDefenceHeader: h.BotDefenceHeader, BotDefenceValue: h.BotDefenceValue,
 		Staging:        h.Staging,
-		UMLPath:        h.UML,
-		UMLAdmins:      h.UMLAdmins,
 		Cluster:        h.Cluster,
 		AppDir:         h.App,
 		Driver:         h.Driver,
@@ -333,13 +326,6 @@ func (h *Handler) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {
 				return d.Err("cluster: self, listen, node and certs are required")
 			}
 			h.Cluster = c
-		case "uml":
-			args := d.RemainingArgs()
-			if len(args) < 1 || len(args) > 2 || (len(args) == 2 && args[1] != "admins") {
-				return d.ArgErr()
-			}
-			h.UML = args[0]
-			h.UMLAdmins = len(args) == 2
 		case "base_url":
 			if !d.AllArgs(&h.BaseURL) {
 				return d.ArgErr()

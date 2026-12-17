@@ -9,7 +9,10 @@ import (
 // Advanced, until the navigation is the admin package's too.
 
 const (
-	dataPath = "/admin/data"
+	// diagramsPath: the app's diagrams, the admin package's pages, reached
+	// from the Specification.
+	diagramsPath = "/admin/diagrams"
+	dataPath     = "/admin/data"
 	// dataLevel is the authority the Data Manager asks for: owners (level 0).
 	dataLevel = 1
 )

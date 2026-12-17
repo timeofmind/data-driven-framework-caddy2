@@ -554,35 +554,6 @@ func resetMySQL(t *testing.T, dsn string) {
 	}
 }
 
-func TestUML(t *testing.T) {
-	a, srv := newTestApp(t)
-	a.cfg.UMLPath, a.cfg.UMLAdmins = "/uml", false // a place the server names, open to all
-	b := newBrowser(t, srv)
-	code, body, _ := b.get("/uml")
-	if code != http.StatusOK || !strings.Contains(body, "Class diagram") {
-		t.Fatalf("uml index: %d %s", code, extractAlert(body))
-	}
-	code, body, hdr := b.get("/uml/class")
-	if code != http.StatusOK || !strings.Contains(body, "classDiagram") || !strings.Contains(hdr.Get("Content-Security-Policy"), "cdn.jsdelivr.net") ||
-		strings.Contains(body, "FrameworkFeed") || strings.Contains(body, "DdSession") {
-		t.Errorf("class diagram page: %d", code)
-	}
-	code, body, _ = b.get("/uml/index.json")
-	var all struct {
-		Diagrams []struct{ Key, Title, Mermaid string }
-	}
-	if err := json.Unmarshal([]byte(body), &all); code != 200 || err != nil || len(all.Diagrams) < 2 || all.Diagrams[0].Mermaid == "" {
-		t.Fatalf("uml index.json: %d %v %s", code, err, body)
-	}
-	code, body, hdr = b.get("/uml/class.mmd")
-	if code != http.StatusOK || !strings.HasPrefix(body, "classDiagram") || !strings.HasPrefix(hdr.Get("Content-Type"), "text/plain") {
-		t.Errorf("mermaid text: %d %q", code, hdr.Get("Content-Type"))
-	}
-	if code, _, _ := b.get("/uml/nope"); code != http.StatusNotFound {
-		t.Errorf("unknown diagram: %d", code)
-	}
-}
-
 // endpointOf is the endpoint behind a listener of the app's routing, for a
 // test to put its stand-in for the outside service in (a mailer's Send, a
 // language model's Call, an HTTP client pointed at httptest). The app itself
