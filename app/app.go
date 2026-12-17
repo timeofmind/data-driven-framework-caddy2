@@ -10,16 +10,13 @@ package app
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/timeofmind/data-driven-framework-go/host"
@@ -114,17 +111,6 @@ type Config struct {
 	// media token, DD_MEDIA_TOKEN): the app takes the media package, whose
 	// listener and pages' policy read the node's environment themselves.
 	Media bool
-	// GoogleClientID and GoogleClientSecret are the hosting's Google OAuth
-	// client (the node's DD_GOOGLE_CLIENT_ID and DD_GOOGLE_CLIENT_SECRET):
-	// what an owner connects their Google account with on Stats → Google.
-	// Without them the page asks the owner for a client of their own.
-	GoogleClientID, GoogleClientSecret string
-	// GoogleRedirect and GoogleRelayKey, when both are set, are a relay for the
-	// hosting's client (the node's DD_GOOGLE_REDIRECT and DD_GOOGLE_RELAY_KEY):
-	// Google sends every app's owner back to the one address registered on the
-	// client, which reads the app's own callback from the state, checks it was
-	// signed with the key, and sends the browser on (docs/google-site-services.md).
-	GoogleRedirect, GoogleRelayKey string
 
 	// ClientIP returns the client address for rate limiting; defaults to RemoteAddr.
 	ClientIP func(*http.Request) string
@@ -156,24 +142,11 @@ type App struct {
 	node    *host.Node
 	srv     *host.Server
 	bg      context.Context // the app's lifetime, for what runs in the background
-	// settingsMu: one pass at a time of opening destinations again with the
-	// stored settings (syncSettings).
-	settingsMu sync.Mutex
-	// checkout: the Payment Checkout page's own settings (pay.go), as last read.
 	// statsPath is where Stats → Server is; logsPath where Logs is ("": the
 	// routing names no log store).
 	statsPath, logsPath string
-	// googlePath is where Stats → Google is ("": the routing names no google
-	// listener), googleName that listener, google what this node holds of
-	// Google's answers; privacyAt is the app's privacy page ("": none), which
-	// the consent bar links (google.go).
-	googlePath, googleName, privacyAt string
 	// waitingPath is where Stats → Waiting saves is (stats.go).
 	waitingPath string
-	google      *googleState
-	// the services owners activated on Service Configuration (unused.go)
-	choicesMu sync.Mutex
-	activated map[string]string
 }
 
 // New loads the model and pages, connects, brings the database up to date
@@ -204,6 +177,11 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	}
 	if cfg.Media {
 		man0.Take("media")
+	}
+	if cfg.Staging == "" {
+		// Stats → Google, every live app's: a preview has no tag, no page and
+		// asks Google nothing
+		man0.Take("google")
 	}
 	loaded, err := man0.Load()
 	if err != nil {
@@ -279,20 +257,10 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	if logsListenerName(reg) != "" {
 		logsAt = logsPath
 	}
-	// Stats → Google is there when the routing has a google listener: every
-	// live app's does (googleRoute).
+	// Stats → Google: the google package's page (the host takes it)
 	googleAt := ""
-	a.google = &googleState{figures: map[string]googleKept{}}
-	if a.googleName = googleListenerName(reg); a.googleName != "" {
+	if p, _ := pages.Match(googlePath); p != nil && p.Name == "admin-google" {
 		googleAt = googlePath
-		if p, _ := pages.Match(googlePath); p != nil {
-			googleAt = googlePathTaken // the app's own page there stays the app's
-		}
-	}
-	for _, at := range []string{"/privacy", "/privacy-policy"} {
-		if p, _ := pages.Match(at); p != nil && a.privacyAt == "" {
-			a.privacyAt = at
-		}
 	}
 	mediaAt := ""
 	if p, _ := pages.Match(mediaPath); p != nil && p.Name == "admin-media" {
@@ -309,7 +277,6 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	}
 	a.sections, a.adminsPath, a.protectPath, a.dnsPath = adminSections, adminsAt, protectAt, dnsAt
 	a.statsPath, a.logsPath = statsAt, logsAt
-	a.googlePath = googleAt
 	a.waitingPath = waitingAt
 	if h, err := reg.AuthClass(); err == nil {
 		a.auth = h
@@ -349,11 +316,8 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		Engine: a.engine, Name: man.Name, Tagline: man.Tagline, Nav: man.Nav, ThemeDir: man.ThemeDir(), MobileDir: man.MobileDir(), Layout: man.Layout,
 		Signup: a.auth != nil && man.SignupEnabled(), Reset: resetOffered(pages), Log: cfg.Logger,
 		Upload: a.uploadView, UploadInfo: a.uploadInfo, AdminSections: adminNav(adminSections, specAt, dataAt, statsAt, waitingAt, logsAt, googleAt), AdminNotices: a.adminNotices, AdminSectionShown: a.adminSectionShown,
-		Analytics: a.analyticsFor,
-		Meta:      a.headMeta,
 		Principal: a.principal, SessionTTL: cfg.SessionTTL, SecureCookies: cfg.SecureCookies, Guests: guests,
 		SolverScript: cfg.BotDefence, ChallengeHeader: challengeHeader, ChallengeValue: challengeValue,
-		Templates: serverTemplates(),
 		Watch: func(n int) (<-chan runtime.Notice, func()) {
 			if a.Reg.View == nil {
 				return nil, func() {}
@@ -389,9 +353,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		FramedBy: cfg.FramedBy, ClientIP: cfg.ClientIP, Unlisted: unlisted, Owners: cfg.Admins, Logger: cfg.Logger})
 	// What owners chose on the settings pages, as stored: read before the
 	// first request.
-	go a.watchSettings()
 	a.Reg.Connections = a.site.LiveConnections
-	go a.startGoogle(a.bg, 2*time.Minute)
 	return a, nil
 }
 
@@ -414,24 +376,6 @@ func stagingLink(staging string) string {
 	return staging
 }
 
-// reopen opens a destination again with the settings an admin saved
-// (Registry.Reopen), and then does what the app does for one newly open: a
-// zone given its settings is checked and its records put in place, a payment
-// processor is asked for its webhook. What a destination is handed and where
-// its reply is kept are the framework's (runtime/outlet.go): there is
-// nothing of the app's to attach to one.
-func (a *App) reopen(ctx context.Context, name string, settings map[string]string) error {
-	if err := a.Reg.Reopen(ctx, name, settings); err != nil {
-		return err
-	}
-	// A template of a class routed to it that is missing or broken is said
-	// now; a change that needs it is parked with the same reason.
-	if err := a.Reg.CheckTemplates(ctx); err != nil {
-		a.log.Warn("a destination's template does not load; what needs it is parked", "listener", name, "error", err)
-	}
-	return nil
-}
-
 // serverRouting is the app's routing as the server lays it: the app's and
 // its packages', with the routes the server still adds of its own until
 // each is a package's; nil for an app with no routing files.
@@ -440,7 +384,6 @@ func serverRouting(app *host.App, cfg Config) (*routing.Routing, error) {
 	if err != nil || rt == nil {
 		return rt, err
 	}
-	googleRoute(rt, cfg) // a live app's Stats → Google asks a listener, there to be set up from the page
 	return rt, nil
 }
 
@@ -498,12 +441,6 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 	switch {
 	case parts[0] == "static" && len(parts) >= 2:
 		a.site.ServeStatic(a.webRequest(rq), strings.Join(parts[1:], "/"))
-	case path == googleConnectPath && a.googlePath != "":
-		a.wrap(rq, a.googleConnect)
-	case path == googleCallbackPath && a.googlePath != "":
-		a.wrap(rq, a.googleReturn)
-	case path == googleFiguresPath && a.googlePath != "":
-		a.wrap(rq, a.googleFigures)
 	case parts[0] == "_dd" && len(parts) == 2:
 		if !a.site.ServeScript(a.webRequest(rq), parts[1]) {
 			http.NotFound(w, r)
@@ -514,8 +451,6 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 		a.site.ServeHook(a.webRequest(rq), strings.TrimPrefix(path, webux.HookPath))
 	case path == statsPath && a.statsPath != "":
 		http.Redirect(w, r, a.url(a.statsPath), http.StatusSeeOther) // the menu's own address: its first page
-	case a.googlePath != "" && path == a.googlePath:
-		a.wrap(rq, a.googleAdmin)
 	case parts[0] == "api" && len(parts) >= 2 && parts[1] == "v1":
 		a.api(rq, parts[2:])
 	default:
@@ -691,45 +626,12 @@ const (
 	csrfCookie    = host.CSRFCookie
 )
 
-func tokenHash(tok string) string {
-	sum := sha256.Sum256([]byte(tok))
-	return hex.EncodeToString(sum[:])
-}
-
 func randomToken() string {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		panic(err)
 	}
 	return hex.EncodeToString(b)
-}
-
-// startSession begins a session for a principal. rotate renews the CSRF
-// token too — at a sign-in or sign-up, where the privilege changes; not when a
-// visitor becomes a guest, so a client's token stays good across that write.
-func (a *App) startSession(rq *request, principalID int64, rotate bool) error {
-	wr := a.webRequest(rq)
-	if _, err := a.site.StartSession(wr, principalID); err != nil { // the framework's session (idle guests swept)
-		return err
-	}
-	if rotate {
-		wr := a.webRequest(rq)
-		a.srv.RotateCSRF(wr)
-		rq.csrf = wr.CSRF
-	}
-	rq.session = wr.Session
-	return nil
-}
-
-func (a *App) endSession(rq *request) {
-	for _, c := range rq.r.Cookies() { // each the browser holds (resolveSession)
-		if c.Name == sessionCookie {
-			a.Reg.EndSession(rq.ctx(), c.Value)
-		}
-	}
-	a.clearSession(rq.w)
-	rq.p = nil
-	rq.session = ""
 }
 
 func (a *App) clearSession(w http.ResponseWriter) {
@@ -766,10 +668,6 @@ func (a *App) cookiePath() string {
 	return a.cfg.BasePath + "/"
 }
 
-func (a *App) checkCSRF(rq *request, submitted string) bool {
-	return a.srv.CSRFOK(a.webRequest(rq), submitted)
-}
-
 // cookie is c as the app sets it: as it is, or, for an app shown in another
 // site's frame (FramedBy), as a browser asks of a framed site — SameSite=None,
 // Secure whatever secure_cookies says, and Partitioned.
@@ -788,15 +686,6 @@ func (a *App) rateLimited(rq *request, action string, n int, window time.Duratio
 
 func (a *App) clientIP(r *http.Request) string { return a.srv.ClientIP(r) }
 
-// origin is a URL's scheme and host ("" for one without both).
-func origin(u string) string {
-	p, err := url.Parse(strings.TrimSpace(u))
-	if err != nil || p.Scheme == "" || p.Host == "" {
-		return ""
-	}
-	return p.Scheme + "://" + p.Host
-}
-
 // videoHosts are the players formatted text's videos are drawn from
 // (value.EmbedURL: YouTube's without its cookies, and Vimeo's).
 const videoHosts = "https://www.youtube-nocookie.com https://player.vimeo.com"
@@ -810,9 +699,6 @@ const videoHosts = "https://www.youtube-nocookie.com https://player.vimeo.com"
 // as: diagram is drawn in, which alone says the site may frame it.
 func (a *App) csp() string {
 	p := a.cspAlone()
-	if a.googleTagOn() { // the Google tag's hosts, only while the tag is on (google.go)
-		p = withGoogleTag(p)
-	}
 	if len(a.cfg.FramedBy) == 0 {
 		return p
 	}

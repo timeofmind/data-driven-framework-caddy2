@@ -78,6 +78,79 @@ func moveStoredSettings(ctx context.Context, reg *runtime.Registry, tokenKey []b
 	if len(checkoutRows) > 0 {
 		moveCheckoutSettings(ctx, reg, h, checkoutRows, log)
 	}
+	var googleRows []*runtime.Record
+	for _, r := range recs {
+		ln := r.String("listener")
+		if l, routed := reg.Routing.Listeners[ln]; ln == "google" || ln == "_google_search" || routed && l.Type == "google" && ln != "dd_google" {
+			googleRows = append(googleRows, r)
+		}
+	}
+	if len(googleRows) > 0 {
+		moveGoogleSettings(ctx, reg, h, googleRows, log)
+	}
+}
+
+// moveGoogleSettings brings what an owner set on the handler's Stats →
+// Google page — the google listener's settings (the tag's, their own OAuth
+// client, the account's grant, the property and the Search Console property
+// verified; the secrets opened above) and how the last try at Search Console
+// went (_google_search) — to the google package's record (DdGoogle), and
+// takes the old rows away. Whose account it was is not kept: the page says
+// so again once someone connects.
+func moveGoogleSettings(ctx context.Context, reg *runtime.Registry, h *runtime.Handle, rows []*runtime.Record, log *slog.Logger) {
+	google, err := reg.Class("DdGoogle")
+	if err != nil {
+		return // no google package: a preview, which has no Stats → Google
+	}
+	rec, err := reg.Single(ctx, "DdGoogle")
+	if err != nil {
+		log.Warn("the Google settings could not be moved", "error", err)
+		return
+	}
+	for _, r := range rows {
+		v := r.String("value")
+		if s := r.String("secret_value"); s != "" {
+			v = s
+		}
+		st := r.String("setting")
+		if r.String("listener") == "_google_search" {
+			switch st {
+			case "state":
+				if v == "waiting" || v == "failed" {
+					rec.Values["search_state"] = v
+				}
+			case "detail", "method", "proof":
+				rec.Values["search_"+st] = v
+			}
+			continue
+		}
+		switch st {
+		case "measurement_id", "client_id", "client_secret", "refresh_token", "property", "search_property":
+			rec.Values[st] = v
+		case "site_verification":
+			rec.Values["search_proof"] = v
+		case "tag":
+			rec.Values["tag"] = map[bool]string{true: "off", false: "on"}[v == "off"]
+		case "consent":
+			if v == "ask" || v == "regional" || v == "none" {
+				rec.Values["consent"] = v
+			}
+		case "track_admins":
+			rec.Values["track_admins"] = v == "yes"
+		}
+	}
+	if rec.Values["search_property"] != nil && rec.Values["search_property"] != "" {
+		rec.Values["search_state"] = "verified"
+	}
+	if err := google.Save(ctx, rec); err != nil {
+		log.Warn("the Google settings could not be moved", "error", err)
+		return
+	}
+	for _, r := range rows {
+		if err := h.Delete(ctx, r.ID()); err != nil && !errors.Is(err, runtime.ErrNotFound) {
+			log.Warn("a Google setting was moved and its old row could not be removed", "setting", r.String("setting"), "error", err)
+		}
+	}
 }
 
 // moveCheckoutSettings brings what an owner set on the handler's Payment

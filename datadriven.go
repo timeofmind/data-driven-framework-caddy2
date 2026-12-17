@@ -155,9 +155,7 @@ func (h *Handler) Provision(ctx caddy.Context) error {
 		UploadDir:      h.UploadDir,
 		MaxUploadBytes: h.MaxUploadBytes,
 		Media:          os.Getenv("DD_MEDIA_TOKEN") != "",
-		GoogleClientID: os.Getenv("DD_GOOGLE_CLIENT_ID"), GoogleClientSecret: os.Getenv("DD_GOOGLE_CLIENT_SECRET"),
-		GoogleRedirect: os.Getenv("DD_GOOGLE_REDIRECT"), GoogleRelayKey: os.Getenv("DD_GOOGLE_RELAY_KEY"),
-		Logger: ctx.Slogger(),
+		Logger:         ctx.Slogger(),
 		ClientIP: func(r *http.Request) string {
 			if v, ok := caddyhttp.GetVar(r.Context(), caddyhttp.ClientIPVarKey).(string); ok {
 				return v

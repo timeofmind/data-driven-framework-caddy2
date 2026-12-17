@@ -15,13 +15,6 @@ func resetOffered(pages *ux.Site) bool {
 	return p != nil
 }
 
-// outletOpen reports whether a listener of the routing is a destination
-// that is open: one a question can be put to (Registry.Ask).
-func (a *App) outletOpen(name string) bool {
-	st, ok := a.Reg.Listeners()[name]
-	return ok && st.Destination
-}
-
 func humanDuration(d time.Duration) string {
 	switch {
 	case d >= 48*time.Hour:

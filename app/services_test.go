@@ -86,19 +86,6 @@ reference: "{{.class}}-{{.record.id}}"
 `,
 }
 
-// payRoute is a payment class's route to the payment listener: started
-// while new, captured once approved, refunded when a refund is asked for.
-func payRoute(class string, listeners ...string) string {
-	out := "  " + class + ":\n    source: db\n    flows_to:\n      - db\n"
-	for _, l := range listeners {
-		out += fmt.Sprintf(`      - {listener: %[1]s, on: [create, update], when: "status == 'new'", template: start}
-      - {listener: %[1]s, on: [update], when: "status == 'approved'", template: capture}
-      - {listener: %[1]s, on: [update], when: "status == 'refund'", template: refund}
-`, l)
-	}
-	return out
-}
-
 func newServicesApp(t *testing.T, dir string, key []byte, admins ...string) (*App, *httptest.Server) {
 	t.Helper()
 	if admins == nil {

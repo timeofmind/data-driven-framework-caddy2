@@ -40,6 +40,9 @@ const signinPath = "/admin/sign-in"
 // takes payments.
 const checkoutPath = "/admin/checkout"
 
+// googlePath is Stats → Google, the google package's page.
+const googlePath = "/admin/stats/google"
+
 // AdminSection is one section of the admin area, from admin.yaml. Level,
 // when given, keeps the section to admins whose authority level is lower
 // than it (a lower number is more authority; owners are 0). An entry at
@@ -96,7 +99,7 @@ func loadAdminSections(dir string, pages *ux.Site, mediaAt, adminsAt, specAt, si
 	if waitingAt != "" { // under Stats; what is dropped is not sent, and the saves name people's records: the Services level
 		out = append(out, ux.Anchor{Label: "Waiting saves", URL: waitingAt, Level: servicesLevel})
 	}
-	if googleAt != "" { // the routing names a google listener; under Stats. Every admin sees the figures
+	if googleAt != "" { // the google package's page; under Stats. Every admin sees the figures
 		out = append(out, ux.Anchor{Label: "Google", URL: googleAt})
 	}
 	if logsAt != "" { // the routing names a log store; under Advanced. Its lines can hold people's details

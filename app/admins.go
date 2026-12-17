@@ -1,11 +1,7 @@
 package app
 
 import (
-	"context"
-	"net/http"
 	"strings"
-
-	"github.com/timeofmind/data-driven-framework-go/runtime"
 )
 
 // Admins. The owners are the logins the server's configuration names
@@ -45,35 +41,6 @@ const (
 // adminsPath is where the admin package's Admins page is.
 const adminsPath = "/admin/admins"
 
-// adminLogin reports whether a login is an admin's (an owner's or one the
-// Admins page added), with an account or not: kept as data by the admin
-// package (DdAdmin).
-func (a *App) adminLogin(ctx context.Context, login string) bool {
-	h, err := a.Reg.Class("DdAdmin")
-	if err != nil || login == "" {
-		return false
-	}
-	_, err = h.First(ctx, runtime.Query{Where: []runtime.Cond{runtime.Eq("login", login)}})
-	return err == nil
-}
-
-// publicBase is the site's public address, base path included: the server's
-// base_url, or the request's own when it names none.
-func (a *App) publicBase(rq *request) string {
-	base := strings.TrimRight(a.cfg.BaseURL, "/")
-	if base == "" {
-		scheme := "http"
-		if rq.r.TLS != nil || strings.EqualFold(rq.r.Header.Get("X-Forwarded-Proto"), "https") {
-			scheme = "https"
-		}
-		base = scheme + "://" + rq.r.Host
-	}
-	if a.cfg.BasePath != "" && !strings.HasSuffix(base, a.cfg.BasePath) {
-		base += a.cfg.BasePath
-	}
-	return base
-}
-
 // sectionLevel is the level the admin section a path is in asks for: the
 // longest section it is under; 0 when it is in none, or the section is any
 // admin's.
@@ -85,25 +52,4 @@ func (a *App) sectionLevel(path string) int {
 		}
 	}
 	return level
-}
-
-// adminSection lets an admin into one of the server's own sections, or says
-// why not. A GET by an admin whose authority does not reach it goes to the
-// first section theirs does (a layout's Admin link may lead anywhere).
-func (a *App) adminSection(rq *request, path string) (bool, error) {
-	if rq.p == nil {
-		return false, errStatus(http.StatusUnauthorized, "Please sign in first")
-	}
-	if rq.p.AdminAllowed(a.sectionLevel(path)) {
-		return true, nil
-	}
-	if rq.p.Admin && rq.r.Method == http.MethodGet {
-		for _, s := range a.sections {
-			if s.URL != path && rq.p.AdminAllowed(s.Level) {
-				http.Redirect(rq.w, rq.r, a.url(s.URL), http.StatusSeeOther)
-				return false, nil
-			}
-		}
-	}
-	return false, errForbidden
 }

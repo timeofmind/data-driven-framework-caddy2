@@ -13,8 +13,6 @@ func frameworkClass(name string) bool {
 	return strings.HasPrefix(name, "Framework") || name == model.SessionClass
 }
 
-const timeLayout = "2006-01-02 15:04:05"
-
 // noFrameworkViews refuses a page that shows a class of the framework's own:
 // its sessions, its admins' sign-in links, the stored service settings. They
 // are the server's records, served by its own admin pages alone; the model

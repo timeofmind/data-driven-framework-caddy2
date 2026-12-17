@@ -70,19 +70,11 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
   puts them on the layer under `hours` (kept 90 days). **Logs** (`/admin/logs`, under **Advanced**) is the framework's `logs` package's page, there when the
   routing names a log store (an `elasticsearch` listener with `role: append`): the distinct lines the app's nodes
   wrote in the last 14 days, asked of the store every five minutes. See the framework's `docs/stats.md`.
-- **Stats → Google** (`/admin/stats/google`, under **Stats**), every live app's: a routing that names no `google`
-  listener is given one by the handler (`google`, its `site` the app's `base_url`; a staging copy none). Where the
-  DNS page does not keep the site's domain yet the page says so and leads there, and a zone that begins to work
-  has the site verified again, as a domain. The
-  site's Google Analytics tag and, with a Google account connected, its Analytics and Search Console figures
-  (`/_dd/google/figures`, each of Google's answers kept an hour on the node). A measurement ID puts the framework's
-  own tag on every page a visitor sees — not the admin area's, an error page, a staging copy's or a signed-in
-  admin's — and opens the page policy to Google's hosts only while the tag is on; a bar asks the visitor first
-  (`ask`, `regional` by `CF-IPCountry` or `X-Country-Code`, or `none`). **Connect Google** (`/_dd/google/connect`,
-  back at `/_dd/google/callback`) keeps the account's grant sealed, chooses the stream that is the site's own and
-  verifies the site for Search Console: by a TXT record through the zone the DNS page keeps, else by a meta tag on
-  the home page. Every admin sees the page; connecting and its settings ask for Service Configuration's authority,
-  and the listener is not listed there. See the framework's `docs/google-site-services.md`.
+- **Stats → Google** (`/admin/stats/google`, under **Stats**), every live app's: the framework's `google`
+  package, which the host takes on every node but a staging copy (`Take("google")`): its settings record, its
+  listener, the tag and the Search Console proof as head parts, the page and connecting. The handler has no Google
+  code; it moves an older app's `google` and `_google_search` settings rows into the package's record as a node
+  starts (`settingsmove.go`). See the framework's `docs/google-as-package.md`.
 - **Data Manager** (`/admin/data`, under **Advanced** in the admin navigation): the
   framework's admin package's pages — the app's record types, a type's records and
   fields, a record whole and its edit form, a page for each class (`each_class:`). The
@@ -301,9 +293,11 @@ From the environment: `DD_MEDIA_TOKEN` says the hosting gives the app its media 
 its head part adds to the pages' policy so a picture the image listener drew or an
 admin uploaded shows (`DD_MEDIA_UPLOAD`, where files are sent, when that differs).
 `DD_GOOGLE_CLIENT_ID` and `DD_GOOGLE_CLIENT_SECRET` are the hosting's Google OAuth client
-for Stats → Google: an owner connects their Google account with it, and it is never
-stored. Its redirect address is the app's own `/_dd/google/callback`. Without them the
-page asks the owner for a client of their own.
+for Stats → Google, and `DD_GOOGLE_REDIRECT` and `DD_GOOGLE_RELAY_KEY` its relay: the
+google package's listener reads them from the node's environment, and they are never
+stored. Without a relay the redirect address is the app's own
+`/admin/stats/google/back`; without a client the page asks the owner for one of their
+own.
 
 The handler answers its pages' paths (the accounts package's among them: sign-in,
 sign-up, sign-out, `/me`, and the password reset where the app routes mail — **the
