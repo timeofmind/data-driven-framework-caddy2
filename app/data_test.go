@@ -57,7 +57,7 @@ func TestDataManager(t *testing.T) {
 	if strings.Contains(body, "DdService") || strings.Contains(body, "dd_sessions") {
 		t.Fatalf("the framework's own classes are listed:\n%s", body)
 	}
-	member, err := a.auth.First(ctx, runtime.Query{Where: []runtime.Cond{runtime.Eq("email", "bea@example.com")}})
+	member, err := authOf(t, a).First(ctx, runtime.Query{Where: []runtime.Cond{runtime.Eq("email", "bea@example.com")}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestDataManager(t *testing.T) {
 	if code, body, _ := owner.post(at+"/edit", url.Values{"_view": {"data_edit"}, "email": {"bea@example.com"}, "name": {"Beatrice"}}); code != http.StatusSeeOther {
 		t.Fatalf("the save: %d\n%s", code, extractAlert(body))
 	}
-	if now, _ := a.auth.Load(ctx, member.ID()); now.String("name") != "Beatrice" || !runtime.CheckPassword(now, "pw", "long enough pw") {
+	if now, _ := authOf(t, a).Load(ctx, member.ID()); now.String("name") != "Beatrice" || !runtime.CheckPassword(now, "pw", "long enough pw") {
 		t.Fatalf("after the save: %v", now.Values)
 	}
 	// a save the model refuses

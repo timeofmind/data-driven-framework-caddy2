@@ -16,7 +16,7 @@ import (
 // to the account.
 func TestGuests(t *testing.T) {
 	a, srv := newTestApp(t)
-	if !a.site.GuestsOffered() {
+	if !a.srv.Site.GuestsOffered() {
 		t.Fatal("the fixture's Member names a guest slot")
 	}
 	// A visitor sees the form (no sign-in asked) and creates a route.
@@ -110,7 +110,7 @@ func TestGuests(t *testing.T) {
 // sign in (it was: the stream's build had no guest maker, and the form refused).
 func TestLiveStreamOfAGuestForm(t *testing.T) {
 	a, srv := newTestApp(t)
-	if !a.site.GuestsOffered() {
+	if !a.srv.Site.GuestsOffered() {
 		t.Fatal("the fixture's Member names a guest slot")
 	}
 	vis := newBrowser(t, srv)

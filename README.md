@@ -234,9 +234,11 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
 - **Shops**: a shipping listener's quotes, the processors' test mode (`mode: test`: a
   payment is captured at once and nothing is charged), receipts by mail on an update, and
   the cart library served at `/_dd/cart.js`. See the framework's `docs/shop-library.md`.
-- **File uploads** into an upload view's class (one with an `import` block): built-in
-  readers for FIT (Garmin, COROS, Suunto, Wahoo, Polar), GPX, TCX and timing-system
-  CSV produce device-neutral fields; the model's import block decides what they become.
+- **File uploads** into an upload view's class (one with an `import` block): the routing's
+  importer listener (`files: {type: importer}`, the listeners repository) reads FIT
+  (Garmin, COROS, Suunto, Wahoo, Polar), GPX, TCX and timing-system CSV into
+  device-neutral fields; the model's import block decides what they become. The handler
+  registers the listener type; the framework's host takes the files and asks it.
 
 ## Build
 
@@ -283,7 +285,7 @@ example.com {
 		                                              # screen, or to click or type: origins
 		                                              # trusted with all the viewer can do
 		session_ttl    720h
-		uploads        <dir> [25MB]                   # keep originals; per-file limit
+		uploads        25MB                           # the per-file limit of an upload
 		token_key_file <file>                         # signs form tokens and the operator's calls,
 		                                              # seals the services' secrets; the
 		                                              # same file on every node

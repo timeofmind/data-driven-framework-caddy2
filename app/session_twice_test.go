@@ -5,6 +5,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	webux "github.com/timeofmind/data-driven-framework-go/web-ux"
 )
 
 // A browser may send the session cookie twice (one kept from before the app was
@@ -17,7 +19,7 @@ func TestSessionCookieSentTwice(t *testing.T) {
 	u, _ := url.Parse(srv.URL)
 	var tok string
 	for _, c := range ann.c.Jar.Cookies(u) {
-		if c.Name == sessionCookie {
+		if c.Name == webux.SessionCookie {
 			tok = c.Value
 		}
 	}
@@ -36,10 +38,10 @@ func TestSessionCookieSentTwice(t *testing.T) {
 		return resp.StatusCode, resp.Header.Get("Location")
 	}
 	stale := strings.Repeat("0", 64)
-	if code, loc := open(sessionCookie + "=" + stale); code != 303 || !strings.HasPrefix(loc, "/login") {
+	if code, loc := open(webux.SessionCookie + "=" + stale); code != 303 || !strings.HasPrefix(loc, "/login") {
 		t.Fatalf("a stale session alone should be sent to sign in: %d %s", code, loc)
 	}
-	if code, loc := open(sessionCookie + "=" + stale + "; " + sessionCookie + "=" + tok); strings.HasPrefix(loc, "/login") {
+	if code, loc := open(webux.SessionCookie + "=" + stale + "; " + webux.SessionCookie + "=" + tok); strings.HasPrefix(loc, "/login") {
 		t.Fatalf("a stale cookie in front of the valid one signed nobody in: %d %s", code, loc)
 	}
 }

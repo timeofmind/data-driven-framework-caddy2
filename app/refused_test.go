@@ -26,7 +26,7 @@ func TestRefusedChangeIsToldToItsBrowser(t *testing.T) {
 	}
 	resetMySQL(t, dsn)
 	a, err := New(context.Background(), Config{AppDir: fixtureApp, Driver: "mysql", DSN: dsn, LogDir: t.TempDir(),
-		Admins: []string{"admin@example.com"}, UploadDir: t.TempDir(), Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+		Admins: []string{"admin@example.com"}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
 		t.Fatal(err)
 	}

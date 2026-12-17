@@ -44,7 +44,7 @@ func newTestAppAt(t *testing.T, dir string) (*App, *httptest.Server) {
 	t.Helper()
 	cfg := Config{
 		AppDir: dir, Driver: "sqlite", DSN: filepath.Join(t.TempDir(), "app.db"),
-		Admins: []string{"admin@example.com"}, UploadDir: t.TempDir(),
+		Admins:   []string{"admin@example.com"},
 		Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
 		TokenKey: []byte("0123456789abcdef0123456789abcdef"), // every node has one: tokens and secrets need it
 	}
@@ -149,7 +149,7 @@ func (b *browser) owner(email, name string) {
 		body.Seek(0, io.SeekStart)
 		rq, _ := http.NewRequest(http.MethodPost, b.base+"/api/v1/dd-admin-sign-in-links", body)
 		rq.Header.Set("Content-Type", "application/json")
-		rq.Header.Set("Authorization", "Operator "+a.signer.Sign(ux.Claims{Operator: true, Exp: time.Now().Add(time.Minute).Unix()}))
+		rq.Header.Set("Authorization", "Operator "+a.srv.Signer.Sign(ux.Claims{Operator: true, Exp: time.Now().Add(time.Minute).Unix()}))
 		rs, err := http.DefaultClient.Do(rq)
 		if err != nil {
 			b.t.Fatal(err)
@@ -685,4 +685,14 @@ func TestLookVocabulary(t *testing.T) {
 	if !styles["text/hero"] || !styles["thread/tail"] || !styles["cards/tiles"] || len(out.Data.Items) == 0 {
 		t.Fatalf("the vocabulary: %v, %d items", styles, len(out.Data.Items))
 	}
+}
+
+// authOf is the app's accounts' class.
+func authOf(t *testing.T, a *App) *runtime.Handle {
+	t.Helper()
+	h, err := a.Reg.AuthClass()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
 }

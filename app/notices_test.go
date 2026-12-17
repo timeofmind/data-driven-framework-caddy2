@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/timeofmind/data-driven-framework-go/host"
 )
 
 // A database that refuses what was saved: the change is kept in the change
@@ -18,8 +20,8 @@ func TestAdminNoticeWhenTheDatabaseRefuses(t *testing.T) {
 	if os.Getenv("DDF_TEST_MYSQL_DSN") != "" {
 		t.Skip("the routed fixture is SQLite")
 	}
-	noticeAfter = 0
-	defer func() { noticeAfter = time.Minute }()
+	host.NoticeAfter = 0
+	defer func() { host.NoticeAfter = time.Minute }()
 	dir := servicesFixture(t, true)
 	os.RemoveAll(filepath.Join(dir, "theme"))
 	a, err := New(context.Background(), Config{AppDir: dir, Driver: "sqlite", DSN: filepath.Join(dir, "club.db"), Admins: []string{"admin@example.com"},
@@ -47,7 +49,7 @@ func TestAdminNoticeWhenTheDatabaseRefuses(t *testing.T) {
 	}
 	wait("a quiet admin area", false)
 	ctx := context.Background()
-	table := a.auth.Class.EffectiveTable()
+	table := authOf(t, a).Class.EffectiveTable()
 	if _, err := a.Reg.ExecSQL(ctx, `CREATE TRIGGER refuse BEFORE INSERT ON "`+table+`" BEGIN SELECT RAISE(ABORT, 'the table will not take it'); END`); err != nil {
 		t.Fatal(err)
 	}

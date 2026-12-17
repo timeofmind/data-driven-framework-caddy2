@@ -249,7 +249,7 @@ func TestFramedBy(t *testing.T) {
 	}
 	var csrf string
 	for _, c := range res.Header.Values("Set-Cookie") {
-		if strings.HasPrefix(c, csrfCookie+"=") {
+		if strings.HasPrefix(c, host.CSRFCookie+"=") {
 			csrf = c
 		}
 	}

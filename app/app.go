@@ -1,30 +1,28 @@
-// Package app serves one data-driven application: its pages (drawn by the
-// framework's web-ux package from the app's page files), a JSON API with
-// OpenAPI, sign-up and sessions, the model's access rules, file uploads
-// mapped by the model's import blocks, and a calendar feed.
+// Package app hosts one data-driven application on the framework: it
+// loads the app with the packages this hosting gives it, opens its node, and
+// mounts the framework's server (host.Serve), which answers every request.
+// It registers the listener types the hosting offers (blank imports) and
+// moves an older app's stored settings into the packages' records. Nothing
+// of an app's features is here.
 //
-// It is a plain http.Handler-style component; the Caddy module in the parent
-// package wraps it, and tests drive it with httptest.
+// The Caddy module in the parent package wraps it, and tests drive it with
+// httptest.
 package app
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/timeofmind/data-driven-framework-go/host"
 	"github.com/timeofmind/data-driven-framework-go/model"
-	"github.com/timeofmind/data-driven-framework-go/routing"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
 	"github.com/timeofmind/data-driven-framework-go/ux"
-	webux "github.com/timeofmind/data-driven-framework-go/web-ux"
+
 	_ "github.com/timeofmind/data-driven-framework-listeners/appbuilder"
 	_ "github.com/timeofmind/data-driven-framework-listeners/cloudflare"
 	_ "github.com/timeofmind/data-driven-framework-listeners/diskredundancy"
@@ -34,6 +32,7 @@ import (
 	_ "github.com/timeofmind/data-driven-framework-listeners/image"
 	_ "github.com/timeofmind/data-driven-framework-listeners/imagefetch"
 	_ "github.com/timeofmind/data-driven-framework-listeners/imap"
+	_ "github.com/timeofmind/data-driven-framework-listeners/importer"
 	_ "github.com/timeofmind/data-driven-framework-listeners/llm"
 	_ "github.com/timeofmind/data-driven-framework-listeners/mail"
 	_ "github.com/timeofmind/data-driven-framework-listeners/mailservice"
@@ -60,8 +59,7 @@ type Config struct {
 	SecureCookies bool
 	SessionTTL    time.Duration
 
-	UploadDir      string // where original uploads are kept ("" = not kept)
-	MaxUploadBytes int64
+	MaxUploadBytes int64 // the largest file an upload takes (0: 25 MB)
 
 	// TokenKey signs the fetch tokens forms carry (the same on every node
 	// of a cluster); empty: a random key for this process, so tokens
@@ -117,23 +115,15 @@ type Config struct {
 	Logger   *slog.Logger
 }
 
-// App serves one application.
+// App hosts one application.
 type App struct {
-	cfg     Config
-	man     *host.Manifest
-	uploads *runtime.Handle // the upload view's class, if any
-	Model   *model.Model
-	Reg     *runtime.Registry
-	Pages   *ux.Site
-	engine  *ux.Engine
-	site    *webux.Site
-	auth    *runtime.Handle
-	log     *slog.Logger
-	loc     *time.Location
-	signer  *ux.Signer
-	node    *host.Node
-	srv     *host.Server
-	bg      context.Context // the app's lifetime, for what runs in the background
+	cfg   Config
+	Model *model.Model
+	Reg   *runtime.Registry
+	Pages *ux.Site
+	log   *slog.Logger
+	node  *host.Node
+	srv   *host.Server
 }
 
 // New loads the model and pages, connects, brings the database up to date
@@ -143,12 +133,6 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		return nil, errors.New("datadriven: app directory is required")
 	}
 	cfg.BasePath = strings.TrimRight(cfg.BasePath, "/")
-	if cfg.SessionTTL == 0 {
-		cfg.SessionTTL = 30 * 24 * time.Hour
-	}
-	if cfg.MaxUploadBytes == 0 {
-		cfg.MaxUploadBytes = 25 << 20
-	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
@@ -175,11 +159,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	man, m, pages, loc := loaded.Manifest, loaded.Model, loaded.Pages, loaded.Location
-	if err := noFrameworkViews(pages); err != nil {
-		return nil, err
-	}
-	rt, err := serverRouting(loaded, cfg)
+	rt, err := loaded.Routing(true)
 	if err != nil {
 		return nil, fmt.Errorf("datadriven: database: %w", err)
 	}
@@ -196,433 +176,23 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		node.Close()
 		return nil, err
 	}
-	bg, cancel := node.Background(), func() { node.Close() }
-	key := cfg.TokenKey
-	if len(key) == 0 {
-		key = []byte(randomToken())
-	}
-	a := &App{cfg: cfg, man: man, Model: m, Reg: reg, Pages: pages,
-		log: cfg.Logger, loc: loc, node: node, bg: bg}
-	a.signer = ux.NewSigner(key)
-	if h, err := reg.AuthClass(); err == nil {
-		a.auth = h
-	}
-	fail := func(err error) (*App, error) {
-		cancel()
+	srv, err := host.Serve(loaded, node, host.ServerOptions{BasePath: cfg.BasePath, SecureCookies: cfg.SecureCookies,
+		FramedBy: cfg.FramedBy, ClientIP: cfg.ClientIP, Owners: cfg.Admins, Logger: cfg.Logger,
+		TokenKey: cfg.TokenKey, SessionTTL: cfg.SessionTTL, Staging: cfg.Staging, MaxUploadBytes: cfg.MaxUploadBytes,
+		BotDefence: cfg.BotDefence, ChallengeHeader: cfg.BotDefenceHeader, ChallengeValue: cfg.BotDefenceValue})
+	if err != nil {
+		node.Close()
 		return nil, err
 	}
-	if c := pages.UploadClass(); c != nil {
-		if len(acceptedFormats(c)) == 0 {
-			return fail(fmt.Errorf("upload: none of %v has a file reader (available: %v)", c.Import.Formats, importerNames()))
-		}
-		a.uploads = reg.MustClass(c.Name)
-	}
-	if a.engine, err = ux.NewEngine(pages, reg, cfg.Logger, loc); err != nil {
-		return fail(err)
-	}
-	a.engine.Signer = a.signer
-	if man.Currency != "" {
-		if len(man.Currency) != 3 || strings.ToUpper(man.Currency) != man.Currency || strings.Trim(man.Currency, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") != "" {
-			return fail(fmt.Errorf("app.yaml: currency %q is not a currency's code (CAD, USD, EUR)", man.Currency))
-		}
-		a.engine.Currency = man.Currency
-	}
-	// how the edge marks a write it challenged: the hosting's hashcash's way,
-	// unless the configuration says another
-	challengeHeader, challengeValue := cfg.BotDefenceHeader, cfg.BotDefenceValue
-	if cfg.BotDefence != "" && challengeHeader == "" {
-		challengeHeader, challengeValue = "X-SiteProtect", "challenge"
-	}
-	keepFor, err := man.GuestKeepFor()
-	if err != nil {
-		return fail(fmt.Errorf("app.yaml: %w", err))
-	}
-	guests := webux.GuestPolicy{Display: man.Guests.Display, PerHour: man.Guests.PerHour, WritesPerHour: man.Guests.WritesPerHour, KeepFor: keepFor}
-	a.site, err = webux.New(webux.Options{
-		Engine: a.engine, Name: man.Name, Tagline: man.Tagline, Nav: man.Nav, ThemeDir: man.ThemeDir(), MobileDir: man.MobileDir(), Layout: man.Layout,
-		Signup: a.auth != nil && man.SignupEnabled(), Reset: resetOffered(pages), Log: cfg.Logger,
-		Upload: a.uploadView, UploadInfo: a.uploadInfo, AdminNotices: a.adminNotices,
-		Principal: a.principal, SessionTTL: cfg.SessionTTL, SecureCookies: cfg.SecureCookies, Guests: guests,
-		SolverScript: cfg.BotDefence, ChallengeHeader: challengeHeader, ChallengeValue: challengeValue,
-		Watch: func(n int) (<-chan runtime.Notice, func()) {
-			if a.Reg.View == nil {
-				return nil, func() {}
-			}
-			return a.Reg.View.Watch(n)
-		},
-		Version: func() int64 {
-			if a.Reg.View == nil {
-				return 0
-			}
-			return a.Reg.View.AppliedVersion()
-		},
-		Staging:     stagingBanner(cfg.Staging),
-		FramedBy:    cfg.FramedBy,
-		StagingLink: stagingLink(cfg.Staging),
-		SignedOut: func(rq *webux.Request) {
-			if rq.Viewer != nil {
-				a.endAllSessions(rq.R.Context(), rq.Viewer.ID)
-			}
-			a.clearSession(rq.W)
-		},
-	})
-	if err != nil {
-		return fail(err)
-	}
-	var unlisted []string // the server's own classes: not in the records' API
-	for _, n := range reg.ClassNames() {
-		if frameworkClass(n) {
-			unlisted = append(unlisted, n)
-		}
-	}
-	a.srv = host.NewServer(loaded, node, a.site, a.engine, a.signer, host.ServerOptions{BasePath: cfg.BasePath, SecureCookies: cfg.SecureCookies,
-		FramedBy: cfg.FramedBy, ClientIP: cfg.ClientIP, Unlisted: unlisted, Owners: cfg.Admins, Logger: cfg.Logger})
-	// What owners chose on the settings pages, as stored: read before the
-	// first request.
-	a.Reg.Connections = a.site.LiveConnections
-	return a, nil
-}
-
-// stagingBanner is a staging copy's banner ("" for a live node).
-func stagingBanner(staging string) string {
-	if staging == "" {
-		return ""
-	}
-	if staging == "on" {
-		return "Preview — a copy of the live site's data. Nothing done here reaches the live site: no mail is sent and no payment is charged."
-	}
-	return "Preview — a copy of the live site's data. Nothing done here reaches the live site (no mail is sent, no payment is charged):"
-}
-
-// stagingLink is the live site's address for the banner, when staging names one.
-func stagingLink(staging string) string {
-	if staging == "" || staging == "on" {
-		return ""
-	}
-	return staging
-}
-
-// serverRouting is the app's routing as the server lays it: the app's and
-// its packages', with the routes the server still adds of its own until
-// each is a package's; nil for an app with no routing files.
-func serverRouting(app *host.App, cfg Config) (*routing.Routing, error) {
-	rt, err := app.Routing(true)
-	if err != nil || rt == nil {
-		return rt, err
-	}
-	return rt, nil
+	return &App{cfg: cfg, Model: loaded.Model, Reg: reg, Pages: loaded.Pages, log: cfg.Logger, node: node, srv: srv}, nil
 }
 
 // Close stops the delivery loops and releases the listeners and the log.
 func (a *App) Close() error { return a.node.Close() }
 
 // ServeHTTP serves the app, answering 404 for paths it does not own.
-func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if !a.Handle(w, r) {
-		http.NotFound(w, r)
-	}
-}
+func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) { a.srv.ServeHTTP(w, r) }
 
 // Handle serves r if the path belongs to the app and reports whether it did.
 // Unclaimed paths are left for the next handler (e.g. Caddy's file server).
-func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
-	path := r.URL.Path
-	if a.cfg.BasePath != "" {
-		if path != a.cfg.BasePath && !strings.HasPrefix(path, a.cfg.BasePath+"/") {
-			return false
-		}
-		path = strings.TrimPrefix(path, a.cfg.BasePath)
-	}
-	if path == "" {
-		path = "/"
-	}
-	if path == host.HealthPath {
-		a.node.Health(w, r)
-		return true
-	}
-	parts := strings.Split(strings.Trim(path, "/"), "/")
-	// Read your writes across the nodes: the browser carries the newest
-	// version it was answered with (the seen cookie), and a node that has not
-	// applied it yet waits before answering — so a page or an API read that a
-	// load balancer sends to the other node is never older than the last
-	// write this browser made. The cookie is set as each answer goes out,
-	// with what this node had applied by then.
-	if a.Reg.View != nil && parts[0] != "static" && parts[0] != "_dd" {
-		if c, err := r.Cookie(seenCookie); err == nil {
-			if seen, _ := strconv.ParseInt(c.Value, 10, 64); seen > 0 {
-				a.Reg.View.WaitApplied(r.Context(), seen, 1500*time.Millisecond)
-			}
-		}
-		w = &seenWriter{ResponseWriter: w, app: a}
-	}
-	rq := &request{app: a, w: w, r: r}
-	h := w.Header()
-	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Referrer-Policy", "same-origin")
-	if len(a.cfg.FramedBy) == 0 {
-		h.Set("X-Frame-Options", "DENY")
-	}
-	h.Set("Content-Security-Policy", a.csp())
-
-	switch {
-	case parts[0] == "static" && len(parts) >= 2:
-		a.site.ServeStatic(a.webRequest(rq), strings.Join(parts[1:], "/"))
-	case parts[0] == "_dd" && len(parts) == 2:
-		if !a.site.ServeScript(a.webRequest(rq), parts[1]) {
-			http.NotFound(w, r)
-		}
-	case strings.HasPrefix(path, webux.HookPath):
-		// an outside service's call to a listener (a processor's webhook): the
-		// framework's, onto the routing layer as it came
-		a.site.ServeHook(a.webRequest(rq), strings.TrimPrefix(path, webux.HookPath))
-	case parts[0] == "api" && len(parts) >= 2 && parts[1] == "v1":
-		a.api(rq, parts[2:])
-	default:
-		if p, _ := a.Pages.Match(path); p == nil {
-			return false
-		}
-		if r.Method == http.MethodGet && r.URL.Query().Get("_live") == "1" {
-			a.wrap(rq, func(rq *request) error {
-				a.site.ServeLive(a.webRequest(rq), path)
-				return nil
-			})
-			return true
-		}
-		a.wrap(rq, func(rq *request) error {
-			// A redraw after a push names the newest version the browser was
-			// pushed (by any node): this node waits to have applied it, so
-			// the page is never older than the push that asked for it.
-			if seen, _ := strconv.ParseInt(r.URL.Query().Get("_seen"), 10, 64); seen > 0 {
-				a.Reg.View.WaitApplied(rq.ctx(), seen, 1500*time.Millisecond)
-			}
-			a.site.ServePage(a.webRequest(rq), path)
-			return nil
-		})
-	}
-	return true
-}
-
-// seenCookie carries the newest applied version a browser was answered with.
-const seenCookie = "dd_seen"
-
-// seenWriter sets the seen cookie as the answer's headers go out, to the
-// version this node has applied by then — after the request's own writes.
-type seenWriter struct {
-	http.ResponseWriter
-	app  *App
-	done bool
-}
-
-func (s *seenWriter) stamp() {
-	if s.done {
-		return
-	}
-	s.done = true
-	if v := s.app.Reg.View.AppliedVersion(); v > 0 {
-		http.SetCookie(s.ResponseWriter, s.app.cookie(&http.Cookie{Name: seenCookie, Value: strconv.FormatInt(v, 10), Path: s.app.cookiePath(),
-			HttpOnly: true, Secure: s.app.cfg.SecureCookies, SameSite: http.SameSiteLaxMode, MaxAge: 86400}))
-	}
-}
-
-func (s *seenWriter) WriteHeader(code int) { s.stamp(); s.ResponseWriter.WriteHeader(code) }
-
-func (s *seenWriter) Write(b []byte) (int, error) {
-	s.stamp()
-	return s.ResponseWriter.Write(b)
-}
-
-// Unwrap lets http.ResponseController reach the flusher beneath (the live
-// event streams).
-func (s *seenWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }
-
-// request carries per-request state.
-type request struct {
-	app     *App
-	w       http.ResponseWriter
-	r       *http.Request
-	p       *runtime.Principal
-	csrf    string
-	session string // the session's hash, for fetch tokens
-}
-
-// ctx is the request's context: what is written through it without a zone
-// of its own (a time in a script's JSON) is in the viewer's zone, as the
-// request says it (X-DD-Timezone, or the zone's cookie).
-func (rq *request) ctx() context.Context {
-	c := rq.r.Context()
-	if _, zone := webux.ViewerClock(rq.r); zone != "" {
-		if loc, err := time.LoadLocation(zone); err == nil {
-			return runtime.WithZone(c, loc)
-		}
-	}
-	return c
-}
-
-func (a *App) webRequest(rq *request) *webux.Request {
-	wr := &webux.Request{W: rq.w, R: rq.r, Viewer: rq.p, CSRF: rq.csrf, Base: a.cfg.BasePath, Session: rq.session, Caller: a.clientIP(rq.r)}
-	if rq.p == nil && a.site.GuestsOffered() {
-		wr.Guest = func() (*runtime.Principal, error) { // the framework's guests; the request goes on as the guest
-			p, err := a.site.NewGuest(wr)
-			rq.p, rq.session = wr.Viewer, wr.Session
-			return p, err
-		}
-	}
-	return wr
-}
-
-// httpError is returned by handlers to produce an error page or JSON error.
-type httpError struct {
-	status int
-	msg    string
-	fields runtime.FieldErrors
-}
-
-func (e *httpError) Error() string { return e.msg }
-
-func errStatus(status int, msg string) error { return &httpError{status: status, msg: msg} }
-
-var (
-	errNotFound  = errStatus(http.StatusNotFound, "Not found")
-	errForbidden = errStatus(http.StatusForbidden, "You don't have permission to do that")
-)
-
-// begin readies a request as the host does (host.Server.Begin): who the
-// browser is, its CSRF token, its saves known as its.
-func (a *App) begin(rq *request) {
-	wr := a.srv.Begin(rq.w, rq.r)
-	rq.r, rq.p, rq.session, rq.csrf = wr.R, wr.Viewer, wr.Session, wr.CSRF
-}
-
-// wrap readies the request, refuses a POST the host refuses (an expired
-// form, a guest network's too many changes), runs the handler, and renders
-// an error page if it fails.
-func (a *App) wrap(rq *request, fn func(*request) error) {
-	a.begin(rq)
-	if rq.r.Method == http.MethodPost {
-		if status, msg := a.srv.PostRefused(a.webRequest(rq)); status != 0 {
-			if status == http.StatusForbidden && rq.r.PostFormValue("_json") == "1" {
-				writeJSON(rq, status, runtime.ErrorJSON(runtime.FailureForStatus(status, "Your page expired. Reload it and try again.", nil)))
-				return
-			}
-			a.renderError(rq, errStatus(status, msg))
-			return
-		}
-	}
-	if err := fn(rq); err != nil {
-		a.renderError(rq, err)
-	}
-}
-
-func (a *App) renderError(rq *request, err error) {
-	var he *httpError
-	if errors.As(err, &he) {
-		a.site.RenderError(a.webRequest(rq), he.status, he.msg)
-		return
-	}
-	a.site.Error(a.webRequest(rq), err)
-}
-
-func (a *App) url(path string) string { return a.cfg.BasePath + path }
-
-func (a *App) requireLogin(rq *request) error {
-	if rq.p == nil {
-		return errStatus(http.StatusUnauthorized, "Please sign in first")
-	}
-	return nil
-}
-
-// ---- sessions ----
-
-const (
-	sessionCookie = webux.SessionCookie
-	csrfCookie    = host.CSRFCookie
-)
-
-func randomToken() string {
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
-		panic(err)
-	}
-	return hex.EncodeToString(b)
-}
-
-func (a *App) clearSession(w http.ResponseWriter) {
-	http.SetCookie(w, a.cookie(&http.Cookie{Name: sessionCookie, Value: "", Path: a.cookiePath(), HttpOnly: true,
-		Secure: a.cfg.SecureCookies, SameSite: http.SameSiteLaxMode, MaxAge: -1}))
-}
-
-func (a *App) endAllSessions(ctx context.Context, principalID int64) {
-	a.Reg.EndSessions(ctx, principalID)
-}
-
-// principal is who an account's record makes its holder: an admin when the
-// configuration names their login (an owner, level 0), when the model's
-// auth class marks them one (level 1), or when they were added on the
-// Admins page (the level given there) — the most authority of those.
-func (a *App) principal(rec *runtime.Record) *runtime.Principal {
-	p := runtime.PrincipalFor(rec)
-	if p.Admin {
-		p.Level = 1
-	}
-	if a.auth == nil || p.Guest {
-		return p
-	}
-	if g := a.Reg.Principal(context.Background(), rec); g.Admin && (!p.Admin || g.Level < p.Level) {
-		p.Admin, p.Level = true, g.Level // kept as data (the admin package's DdAdmin)
-	}
-	return p
-}
-
-func (a *App) cookiePath() string {
-	if a.cfg.BasePath == "" {
-		return "/"
-	}
-	return a.cfg.BasePath + "/"
-}
-
-// cookie is c as the app sets it: as it is, or, for an app shown in another
-// site's frame (FramedBy), as a browser asks of a framed site — SameSite=None,
-// Secure whatever secure_cookies says, and Partitioned.
-func (a *App) cookie(c *http.Cookie) *http.Cookie {
-	if len(a.cfg.FramedBy) > 0 {
-		return webux.FramedCookie(c)
-	}
-	return c
-}
-
-// rateLimited records an action of the request's address and reports
-// whether it is past n in the window (the host's limits).
-func (a *App) rateLimited(rq *request, action string, n int, window time.Duration) bool {
-	return a.srv.Limited(a.webRequest(rq), action, n, window)
-}
-
-func (a *App) clientIP(r *http.Request) string { return a.srv.ClientIP(r) }
-
-// videoHosts are the players formatted text's videos are drawn from
-// (value.EmbedURL: YouTube's without its cookies, and Vimeo's).
-const videoHosts = "https://www.youtube-nocookie.com https://player.vimeo.com"
-
-// csp is the page's Content Security Policy: the app's own origin alone —
-// pictures also from its image_hosts (the media library's: the media package's policy) —
-// and, while Amazon Pay is a processor in use at the payment listener, live
-// and open (ticked and given its keys on Payment Checkout), Amazon Pay's
-// hosts for its button. No page may frame the app's, but those of FramedBy.
-// A page may frame the site's own (frame-src 'self'): the frame a field drawn
-// as: diagram is drawn in, which alone says the site may frame it.
-func (a *App) csp() string {
-	p := a.cspAlone()
-	if len(a.cfg.FramedBy) == 0 {
-		return p
-	}
-	return strings.Replace(p, "frame-ancestors 'none'", "frame-ancestors "+strings.Join(a.cfg.FramedBy, " "), 1)
-}
-
-func (a *App) cspAlone() string {
-	img := "img-src 'self' data:"
-	for _, h := range a.man.ImageHosts {
-		if h = strings.TrimSpace(h); h != "" {
-			img += " " + h
-		}
-	}
-	return "default-src 'self'; " + img + "; style-src 'self'; script-src 'self'; frame-src 'self' " + videoHosts + "; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
-}
+func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool { return a.srv.Handle(w, r) }

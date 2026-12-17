@@ -116,10 +116,10 @@ emits:
 	}
 
 	// Waiting saves: the admin package's page, at level 2
-	if code, _, _ := bea.get(waitingPath); code == http.StatusOK {
+	if code, _, _ := bea.get("/admin/stats/waiting"); code == http.StatusOK {
 		t.Fatalf("a member at Waiting saves: %d", code)
 	}
-	if code, body, _ := owner.get(waitingPath); code != http.StatusOK || !strings.Contains(body, "Nothing is waiting") {
+	if code, body, _ := owner.get("/admin/stats/waiting"); code != http.StatusOK || !strings.Contains(body, "Nothing is waiting") {
 		t.Fatalf("the Waiting saves page: %d\n%s", code, body)
 	}
 

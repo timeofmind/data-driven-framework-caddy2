@@ -175,7 +175,7 @@ func TestMobileFallback(t *testing.T) {
 func TestMobileBasePath(t *testing.T) {
 	dir := mobileAppDir(t, map[string]string{"layout.html": ""})
 	a, err := New(t.Context(), Config{AppDir: dir, BasePath: "/club", Driver: "sqlite", DSN: filepath.Join(t.TempDir(), "app.db"),
-		UploadDir: t.TempDir(), Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
 		t.Fatal(err)
 	}

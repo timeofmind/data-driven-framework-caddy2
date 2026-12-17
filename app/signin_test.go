@@ -178,7 +178,7 @@ func TestSigninProviders(t *testing.T) {
 	if code != http.StatusFound || h.Get("Location") != "/" {
 		t.Fatalf("a new person: %d %s\n%s", code, h.Get("Location"), body)
 	}
-	acc, err := a.auth.First(ctx, runtime.Query{Where: []runtime.Cond{runtime.Eq("email", "cat@example.com")}})
+	acc, err := authOf(t, a).First(ctx, runtime.Query{Where: []runtime.Cond{runtime.Eq("email", "cat@example.com")}})
 	if err != nil || acc.String("name") != "Cat Flap" {
 		t.Fatalf("the new account: %v %v", acc, err)
 	}
@@ -193,7 +193,7 @@ func TestSigninProviders(t *testing.T) {
 	if code, _, h, _ := idp.through(t, again, map[string]any{"sub": "cat-1", "email": "cat.new@example.com", "email_verified": "true"}); code != http.StatusFound || h.Get("Location") != "/" {
 		t.Fatalf("the same person again: %d", code)
 	}
-	if n, _ := a.auth.Count(ctx, runtime.Query{}); n != 3 {
+	if n, _ := authOf(t, a).Count(ctx, runtime.Query{}); n != 3 {
 		t.Fatalf("accounts: %d, want 3", n)
 	}
 	if code, _, h := again.get("/me"); code != http.StatusSeeOther || !strings.HasSuffix(h.Get("Location"), "/"+itoa(acc.ID())) {

@@ -23,7 +23,7 @@ import (
 func TestAWriteFromAnOlderVersion(t *testing.T) {
 	a, err := New(context.Background(), Config{
 		AppDir: fixtureApp, Driver: "sqlite", DSN: filepath.Join(t.TempDir(), "app.db"),
-		LogDir: filepath.Join(t.TempDir(), "log"), UploadDir: t.TempDir(),
+		LogDir: filepath.Join(t.TempDir(), "log"),
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 	if err != nil {

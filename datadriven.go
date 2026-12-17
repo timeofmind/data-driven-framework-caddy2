@@ -53,9 +53,8 @@ type Handler struct {
 	// SecureCookies marks cookies Secure (default true; off only for plain-HTTP testing).
 	SecureCookies *bool          `json:"secure_cookies,omitempty"`
 	SessionTTL    caddy.Duration `json:"session_ttl,omitempty"`
-	// UploadDir keeps original uploaded files; MaxUploadBytes limits each file.
-	UploadDir      string `json:"upload_dir,omitempty"`
-	MaxUploadBytes int64  `json:"max_upload_bytes,omitempty"`
+	// MaxUploadBytes limits each uploaded file.
+	MaxUploadBytes int64 `json:"max_upload_bytes,omitempty"`
 	// TokenKeyFile holds the key that signs fetch tokens (hex or raw; the
 	// same file on every node of a cluster).
 	TokenKeyFile string `json:"token_key_file,omitempty"`
@@ -152,7 +151,6 @@ func (h *Handler) Provision(ctx caddy.Context) error {
 		SecureCookies:  h.SecureCookies == nil || *h.SecureCookies,
 		FramedBy:       h.FramedBy,
 		SessionTTL:     time.Duration(h.SessionTTL),
-		UploadDir:      h.UploadDir,
 		MaxUploadBytes: h.MaxUploadBytes,
 		Media:          os.Getenv("DD_MEDIA_TOKEN") != "",
 		Logger:         ctx.Slogger(),
@@ -379,18 +377,16 @@ func (h *Handler) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {
 			}
 			h.Timers = d.Val()
 		case "uploads":
+			// the largest file an upload takes; the file itself is kept nowhere
 			args := d.RemainingArgs()
-			if len(args) < 1 || len(args) > 2 {
+			if len(args) != 1 {
 				return d.ArgErr()
 			}
-			h.UploadDir = args[0]
-			if len(args) == 2 {
-				n, err := parseSize(args[1])
-				if err != nil {
-					return d.Errf("uploads: %v", err)
-				}
-				h.MaxUploadBytes = n
+			n, err := parseSize(args[0])
+			if err != nil {
+				return d.Errf("uploads: %v", err)
 			}
+			h.MaxUploadBytes = n
 		default:
 			return d.Errf("unrecognized datadriven option %q (application settings belong in the app's app.yaml)", d.Val())
 		}
