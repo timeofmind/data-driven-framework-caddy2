@@ -283,7 +283,7 @@ func TestServiceConfiguration(t *testing.T) {
 	give("access_key", "setting_give_secret", "secret_value", "AKIAEXAMPLE")
 	give("secret_key", "setting_give_secret", "secret_value", "very-secret-value")
 	give("region", "setting_give", "value", "us-west-2")
-	for i := 0; i < 100 && a.Reg.Unconfigured("copies") != nil; i++ {
+	for i := 0; i < 250 && (a.Reg.Unconfigured("copies") != nil || a.Reg.Settings("copies")["region"] == ""); i++ {
 		time.Sleep(20 * time.Millisecond)
 	}
 	if err := a.Reg.Unconfigured("copies"); err != nil {

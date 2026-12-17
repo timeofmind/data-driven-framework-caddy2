@@ -138,7 +138,7 @@ func loadAdminSections(dir string, pages *ux.Site, adminsAt, specAt, signinAt, p
 	case errors.Is(err, os.ErrNotExist):
 		if pages != nil {
 			for _, p := range pages.Pages {
-				if !strings.HasPrefix(p.Path, "/admin/") || strings.Contains(p.Path, "{") || p.Shared {
+				if !strings.HasPrefix(p.Path, "/admin/") || strings.Contains(p.Path, "{") || p.Shared || p.ForClass != "" { // a class's page: the Data Manager's links reach it
 					continue
 				}
 				if pth := strings.TrimRight(p.Path, "/"); pth == servicesPath || pth == adminsPath || pth == specPath || pth == signinPath || pth == protectPath || pth == dnsPath || pth == checkoutPath || pth == agentPath || pth == lookPath || pth == dataPath || pth == statsServerPath || pth == waitingPath || pth == logsPath || pth == googlePath {

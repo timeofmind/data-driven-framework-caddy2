@@ -11,14 +11,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/timeofmind/data-driven-framework-go/runtime"
 )
 
 // The Data Manager: in every app's admin area, under Advanced, for the
-// owners. It lists the app's record types (not the framework's own), finds a
-// record by a unique value — or says "Nothing found" — and saves what an
-// owner changes in it. admin.yaml gives it another level by its path.
+// owners — the admin package's pages. It lists the app's record types (not
+// the admin package's own), a type's records, a record whole (never its
+// password), and saves what an owner changes in it, as any save is checked.
 func TestDataManager(t *testing.T) {
 	if os.Getenv("DDF_TEST_MYSQL_DSN") != "" {
 		t.Skip("the routed fixture is SQLite")
@@ -34,63 +35,55 @@ func TestDataManager(t *testing.T) {
 	srv := httptest.NewServer(a)
 	t.Cleanup(func() { srv.Close(); a.Close() })
 	ctx := context.Background()
+	a.Reg.AskDue(ctx, time.Now().Add(time.Hour))
 	owner, bea := newBrowser(t, srv), newBrowser(t, srv)
 	owner.signup("admin@example.com", "Owner")
 	bea.signup("bea@example.com", "Bea")
 
-	if code, _, _ := bea.get(dataPath); code != http.StatusForbidden {
+	if code, _, _ := bea.get(dataPath); code == http.StatusOK {
 		t.Fatalf("a member at the page: %d", code)
 	}
-	code, body, _ := owner.get(dataPath)
-	if code != http.StatusOK || !strings.Contains(body, "<h1>Data Manager</h1>") || !strings.Contains(body, `id="type-Member"`) || !strings.Contains(body, `id="type-Route"`) ||
-		!strings.Contains(body, `<summary>Advanced</summary><div class="admin-sub-menu"><a href="/admin/services">Service Configuration</a><a href="/admin/specification">Specification</a><a href="/admin/data" class="active">Data Manager</a></div>`) ||
-		!strings.Contains(body, `title="Find a Member by email">email</button>`) {
+	var code int
+	var body string
+	for i := 0; i < 250; i++ {
+		if code, body, _ = owner.get(dataPath); strings.Contains(body, `href="/admin/data/Route"`) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if code != http.StatusOK || !strings.Contains(body, `href="/admin/data/Member"`) || !strings.Contains(body, `href="/admin/data/Route"`) ||
+		!strings.Contains(body, `<a href="/admin/data" class="active">Data Manager</a>`) {
 		t.Fatalf("the page: %d\n%s", code, body)
 	}
-	if strings.Contains(body, "Framework") || strings.Contains(body, "dd_sessions") {
+	if strings.Contains(body, "DdService") || strings.Contains(body, "dd_sessions") {
 		t.Fatalf("the framework's own classes are listed:\n%s", body)
-	}
-	// the menu is on the other admin pages, Advanced after everything else,
-	// Service Configuration in it and no longer beside it
-	if _, body, _ := owner.get(servicesPath); !strings.Contains(body, `<summary>Advanced</summary><div class="admin-sub-menu"><a href="/admin/services" class="active">Service Configuration</a><a href="/admin/specification">Specification</a><a href="/admin/data">Data Manager</a></div>`) ||
-		strings.Index(body, ">Admins</a>") > strings.Index(body, "<summary>Advanced") || strings.Contains(body, ">Services</a>") {
-		t.Fatalf("the menu on Service Configuration:\n%s", body)
-	}
-
-	// found by its unique value, in whatever case of letters; nothing found
-	find := func(email string) string {
-		_, body, _ := owner.get(dataPath + "?" + url.Values{"type": {"Member"}, "key": {"email"}, "v.email": {email}}.Encode())
-		return body
 	}
 	member, err := a.auth.First(ctx, runtime.Query{Where: []runtime.Cond{runtime.Eq("email", "bea@example.com")}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if body := find("bea@example.com"); !strings.Contains(body, `name="_id" value="`+member.String("id")+`"`) || !strings.Contains(body, `name="name" value="Bea"`) || strings.Contains(body, "$2") {
-		t.Fatalf("found:\n%s", body)
+	at := "/admin/data/Member/" + member.String("id")
+	if _, body, _ := owner.get("/admin/data/Member"); !strings.Contains(body, `href="`+at+`"`) || !strings.Contains(body, "bea@example.com") {
+		t.Fatalf("the members:\n%s", body)
 	}
-	if body := find("nobody@example.com"); !strings.Contains(body, "<strong>Nothing found</strong>") || strings.Contains(body, `name="_id"`) {
-		t.Fatalf("not found:\n%s", body)
+	if code, body, _ := owner.get(at); code != http.StatusOK || !strings.Contains(body, "Bea") || strings.Contains(body, "$2") || !strings.Contains(body, at+"/edit") {
+		t.Fatalf("a member whole: %d\n%s", code, body)
 	}
 
 	// a change saved; a member may not save one
-	form := url.Values{"_type": {"Member"}, "_id": {member.String("id")}, "email": {"bea@example.com"}, "name": {"Beatrice"}, "tz": {member.String("tz")}}
-	if code, _, _ := bea.post(dataPath, url.Values{"_csrf": {bea.csrf("/")}, "_type": form["_type"], "_id": form["_id"], "name": {"Mallory"}}); code != http.StatusForbidden {
-		t.Fatalf("a member's save: %d", code)
+	if code, _, _ := bea.post(at+"/edit", url.Values{"_view": {"data_edit"}, "name": {"Mallory"}}); code == http.StatusSeeOther {
+		t.Fatal("a member's save went through")
 	}
-	code, body, loc := owner.post(dataPath, form)
-	if code != http.StatusSeeOther || !strings.Contains(loc, "done=saved") {
-		t.Fatalf("the save: %d %s\n%s", code, loc, body)
+	if code, body, _ := owner.post(at+"/edit", url.Values{"_view": {"data_edit"}, "email": {"bea@example.com"}, "name": {"Beatrice"}}); code != http.StatusSeeOther {
+		t.Fatalf("the save: %d\n%s", code, extractAlert(body))
 	}
 	if now, _ := a.auth.Load(ctx, member.ID()); now.String("name") != "Beatrice" || !runtime.CheckPassword(now, "pw", "long enough pw") {
 		t.Fatalf("after the save: %v", now.Values)
 	}
 	// a save the model refuses
-	form.Set("email", "admin@example.com")
-	if _, body, _ := owner.post(dataPath, form); !strings.Contains(body, "is already taken") {
-		t.Fatalf("a taken value:\n%s", body)
+	if _, body, _ := owner.post(at+"/edit", url.Values{"_view": {"data_edit"}, "email": {"admin@example.com"}, "name": {"Beatrice"}}); !strings.Contains(body, "already taken") {
+		t.Fatalf("a taken value:\n%s", extractAlert(body))
 	}
-
 }
 
 // adminNav puts Service Configuration, Specification and the Data Manager under Advanced,

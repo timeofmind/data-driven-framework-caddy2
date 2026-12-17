@@ -81,16 +81,12 @@ drawn as HTML by its `web-ux` package. This handler is the server around them:
   verifies the site for Search Console: by a TXT record through the zone the DNS page keeps, else by a meta tag on
   the home page. Every admin sees the page; connecting and its settings ask for Service Configuration's authority,
   and the listener is not listed there. See the framework's `docs/google-site-services.md`.
-- **Data Manager** (`/admin/data`, under **Advanced** in the admin navigation, beside Service Configuration): every
-  record type of the app's model with its fields (label, type, length, what the model
-  says of each); a field whose values are unique opens a search, the value is looked up
-  in the node's unique index, and the record that holds it is a form — or "Nothing
-  found". A save is checked and routed like any other and sets only what was changed.
-  The framework's own classes are not listed. It reaches every record whoever owns it,
-  so it is the owners' alone unless `admin.yaml` gives `/admin/data` another level; an
-  app with a page of its own at that path keeps it (the server's is at `/admin/_data`).
-  The page is the framework's (`web-ux` `Site.DataManager`; docs/interface-model.md
-  "Advanced, and the Data Manager").
+- **Data Manager** (`/admin/data`, under **Advanced** in the admin navigation): the
+  framework's admin package's pages — the app's record types, a type's records and
+  fields, a record whole and its edit form, a page for each class (`each_class:`). The
+  handler's own classes are its model's as package `host` (`hostModel`), which the
+  Data Manager leaves out; the handler only names the section in the navigation
+  (docs/interface-model.md in the framework, "Advanced, and the Data Manager").
 - **Bot Protection** (`/admin/bot-protection`, with `bot_defence`): an app behind an
   edge whose bot defence (the hosting's hashcash, `wp_siteprotect`) challenges every
   write — POST, PUT, PATCH, DELETE — from a visitor it hasn't verified, and asks for a

@@ -17,7 +17,6 @@ import (
 	"github.com/timeofmind/data-driven-framework-go/model"
 	"github.com/timeofmind/data-driven-framework-go/routing"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
-	"github.com/timeofmind/data-driven-framework-go/schema"
 	webux "github.com/timeofmind/data-driven-framework-go/web-ux"
 )
 
@@ -649,7 +648,7 @@ func Specification(ctx context.Context, dir, driver, dsn string) (*SpecReport, e
 	if err != nil {
 		return nil, err
 	}
-	m, _, err := man.LoadModel(schema.String(frameworkModel))
+	m, _, err := man.LoadModel(hostModel())
 	if err != nil {
 		return nil, err
 	}

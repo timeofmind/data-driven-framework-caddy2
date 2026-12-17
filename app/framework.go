@@ -8,6 +8,7 @@ import (
 
 	"github.com/timeofmind/data-driven-framework-go/model"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
+	"github.com/timeofmind/data-driven-framework-go/schema"
 	"github.com/timeofmind/data-driven-framework-go/ux"
 )
 
@@ -19,6 +20,15 @@ import (
 // the routing, replicate with everything else, and need no SQL of their
 // own. They are added to every app's model; the API and the pages don't
 // show them (frameworkClass).
+// hostModel is the handler's own model as a source of the app's: package
+// "host" (schema.HostPackage), which the admin package's Data Manager leaves
+// out as it does its own.
+func hostModel() schema.Source {
+	src := schema.String(frameworkModel)
+	src.Package = schema.HostPackage
+	return src
+}
+
 const frameworkModel = `
 classes:
   FrameworkFeed:

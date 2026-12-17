@@ -27,7 +27,6 @@ import (
 	"github.com/timeofmind/data-driven-framework-go/model"
 	"github.com/timeofmind/data-driven-framework-go/routing"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
-	"github.com/timeofmind/data-driven-framework-go/schema"
 	"github.com/timeofmind/data-driven-framework-go/ux"
 	webux "github.com/timeofmind/data-driven-framework-go/web-ux"
 	_ "github.com/timeofmind/data-driven-framework-listeners/appbuilder"
@@ -189,8 +188,6 @@ type App struct {
 	// stored settings (syncSettings).
 	settingsMu sync.Mutex
 	// checkout: the Payment Checkout page's own settings (pay.go), as last read.
-	// dataPath is where the Data Manager is.
-	dataPath string
 	// statsPath is where Stats → Server is; logsPath where Logs is ("": the
 	// routing names no log store).
 	statsPath, logsPath string
@@ -248,7 +245,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	if cfg.BotDefence != "" {
 		man0.Take("bot_protection")
 	}
-	loaded, err := man0.Load(schema.String(frameworkModel))
+	loaded, err := man0.Load(hostModel())
 	if err != nil {
 		return nil, err
 	}
@@ -347,11 +344,9 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 			}
 		}
 	}
-	// The Data Manager is in every app's admin area, under Advanced.
+	// The Data Manager is in every app's admin area, under Advanced: the
+	// admin package's pages.
 	dataAt := dataPath
-	if p, _ := pages.Match(dataPath); p != nil {
-		dataAt = dataPathTaken // the app's own page there stays the app's
-	}
 	// Stats → Server and Waiting saves are in every app's admin area; Logs,
 	// under Advanced, when the routing names a log store: the admin
 	// package's pages (stats.go).
@@ -384,7 +379,6 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	a.specPath = specAt
 	a.checkoutPath = checkoutAt
 	a.agentPath = agentAt
-	a.dataPath = dataAt
 	a.statsPath, a.logsPath = statsAt, logsAt
 	a.googlePath = googleAt
 	a.waitingPath = waitingAt
@@ -640,8 +634,6 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 		a.wrap(rq, a.checkout)
 	case a.agentPath != "" && path == a.agentPath:
 		a.wrap(rq, a.agent)
-	case path == a.dataPath:
-		a.wrap(rq, a.dataAdmin)
 	case path == statsPath && a.statsPath != "":
 		http.Redirect(w, r, a.url(a.statsPath), http.StatusSeeOther) // the menu's own address: its first page
 	case a.googlePath != "" && path == a.googlePath:
