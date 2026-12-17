@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,12 +15,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/timeofmind/data-driven-framework-go/host"
 	"github.com/timeofmind/data-driven-framework-go/runtime"
 )
 
-// Stats and Logs. Every app's admin area has Stats → Server: a page any admin
-// opens, whose script asks for every node as it is now and draws the cards,
-// and which carries the hours each node kept. An app whose routing names a
+// Stats and Logs. Every app's admin area has Stats → Server, the admin
+// package's page of every node now and the hours each node kept. An app whose routing names a
 // log store has Logs under Advanced, for the owners: its script's question is
 // put to the logs listener, and a line about a record of the app's says
 // where the Data Manager finds it. A node's hour is kept as a record and said
@@ -73,16 +72,13 @@ emits:
 	owner.signup("admin@example.com", "Owner")
 	bea.signup("bea@example.com", "Bea")
 
-	// a node's hour: kept as a record, and said to the log store
-	// hours after the present: the node's own sample at start is already in this one
-	next := time.Now().UTC().Truncate(time.Hour).Add(2 * time.Hour)
-	a.Reg.SampleHour(next.Add(30 * time.Minute))
-	h := a.Reg.SampleHour(next.Add(time.Hour + 5*time.Second))
-	if h == nil {
-		t.Fatal("no hour ended")
+	// a node's hour, as the host puts it on the layer: kept by the admin
+	// package as a record, and said to the log store
+	hour := time.Now().UTC().Truncate(time.Hour).Add(-time.Hour)
+	if err := a.Reg.Push(ctx, host.HoursRoute, map[string]any{"kind": "hour", "level": "info", "message": "a node's hour",
+		"node": "node-a", "hour": hour.Format("2006-01-02 15:04:05"), "heap_max": 4096, "key": "node-a " + hour.Format(time.RFC3339)}); err != nil {
+		t.Fatal(err)
 	}
-	h.Hour = time.Now().UTC().Truncate(time.Hour).Add(-time.Hour) // an hour the page still shows
-	a.keepHour(ctx, h)
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		mu.Lock()
@@ -94,23 +90,22 @@ emits:
 		time.Sleep(20 * time.Millisecond)
 	}
 	mu.Lock()
-	if len(lines) != 1 || lines[0]["kind"] != "hour" || lines[0]["node"] != h.Node || lines[0]["level"] != "info" || lines[0]["heap_max"] == nil {
+	if len(lines) != 1 || lines[0]["kind"] != "hour" || lines[0]["node"] != "node-a" || lines[0]["heap_max"] == nil {
 		t.Errorf("the hour, as the log store was told it: %v", lines)
 	}
 	mu.Unlock()
-	if recs, err := a.nodeHours().List(ctx, runtimeQueryAll); err != nil || len(recs) != 1 || recs[0].String("node") != h.Node || recs[0].Int("heap_max") == 0 {
+	if recs, err := a.Reg.MustClass("DdNodeHour").List(ctx, runtimeQueryAll); err != nil || len(recs) != 1 || recs[0].String("node") != "node-a" || recs[0].Int("heap_max") != 4096 {
 		t.Fatalf("the hours kept: %v %v", recs, err)
 	}
 
-	// Stats → Server: every admin's; the menu's own address leads to it
-	if code, _, _ := bea.get(statsServerPath); code != http.StatusForbidden {
+	// Stats → Server: the admin package's page, every admin's; the menu's
+	// own address leads to it
+	if code, _, _ := bea.get(statsServerPath); code == http.StatusOK {
 		t.Fatalf("a member at the Server page: %d", code)
 	}
 	code, body, _ := owner.get(statsServerPath)
-	if code != http.StatusOK || !strings.Contains(body, "<h1>Server</h1>") || !strings.Contains(body, `data-dd-c="node-stats"`) || !strings.Contains(body, `"url":"/_dd/stats/now"`) ||
-		!strings.Contains(body, `data-dd-c="node-hours"`) || !strings.Contains(body, `"heap_max":`) || !strings.Contains(body, `"node":"`+h.Node+`"`) ||
-		!strings.Contains(body, `<summary>Stats</summary><div class="admin-sub-menu"><a href="/admin/stats/server" class="active">Server</a><a href="/admin/stats/waiting">Waiting saves</a><a href="/admin/stats/google">Google</a></div>`) || !strings.Contains(body, `"waiting":"/admin/stats/waiting"`) ||
-		!strings.Contains(body, `<a href="/admin/logs">Logs</a></div>`) || !strings.Contains(body, "/_dd/stats.") {
+	if code != http.StatusOK || !strings.Contains(body, "The nodes now") || !strings.Contains(body, "By the hour") || !strings.Contains(body, "node-a") ||
+		!strings.Contains(body, `<a href="/admin/stats/waiting">Waiting saves</a>`) || !strings.Contains(body, `<a href="/admin/logs">Logs</a></div>`) {
 		t.Fatalf("the Server page: %d\n%s", code, body)
 	}
 	if strings.Index(body, "<summary>Stats") > strings.Index(body, "<summary>Advanced") {
@@ -119,64 +114,13 @@ emits:
 	if code, _, hd := owner.get(statsPath); code != http.StatusOK && hd.Get("Location") == "" {
 		t.Errorf("the menu's own address: %d", code)
 	}
-	// now: the nodes as they are, for an admin alone
-	if code, _, _ := bea.get(statsNowPath); code != http.StatusForbidden {
-		t.Fatalf("a member asking for the nodes: %d", code)
-	}
-	code, body, _ = owner.get(statsNowPath)
-	var now struct {
-		Nodes []struct {
-			Node     string
-			Answered bool
-			Figures  struct {
-				Started   time.Time
-				Memory    struct{ Heap, OS int64 }
-				Records   int
-				ByClass   map[string]int `json:"by_class"`
-				LoadHits  int64          `json:"load_hits"`
-				Listeners map[string]struct{ Waiting, Parked int64 }
-			}
-		}
-	}
-	if err := json.Unmarshal([]byte(body), &now); err != nil || code != http.StatusOK || len(now.Nodes) != 1 {
-		t.Fatalf("the nodes now: %d %v\n%s", code, err, body)
-	}
-	if n := now.Nodes[0]; !n.Answered || n.Figures.Memory.Heap == 0 || n.Figures.Started.IsZero() || n.Figures.Records == 0 || n.Figures.ByClass["Member"] == 0 || len(n.Figures.Listeners) == 0 {
-		t.Errorf("the node now: %+v", n)
-	}
 
-	// Waiting saves: the owners'; every node's lists, and an action on a save
-	if code, _, _ := bea.get(waitingPath); code != http.StatusForbidden {
+	// Waiting saves: the admin package's page, at level 2
+	if code, _, _ := bea.get(waitingPath); code == http.StatusOK {
 		t.Fatalf("a member at Waiting saves: %d", code)
 	}
-	if code, _, _ := bea.get(waitingAskPath); code != http.StatusForbidden {
-		t.Fatalf("a member asking what waits: %d", code)
-	}
-	code, body, _ = owner.get(waitingPath)
-	if code != http.StatusOK || !strings.Contains(body, "<h1>Waiting saves</h1>") || !strings.Contains(body, `data-dd-c="waiting-saves"`) || !strings.Contains(body, `"url":"/_dd/waiting"`) ||
-		!strings.Contains(body, `<a href="/admin/stats/waiting" class="active">Waiting saves</a>`) {
+	if code, body, _ := owner.get(waitingPath); code != http.StatusOK || !strings.Contains(body, "Nothing is waiting") {
 		t.Fatalf("the Waiting saves page: %d\n%s", code, body)
-	}
-	code, body, _ = owner.get(waitingAskPath)
-	var waiting struct {
-		Nodes []struct {
-			Answered bool
-			Waiting  []json.RawMessage
-			Parked   []json.RawMessage
-		}
-	}
-	if err := json.Unmarshal([]byte(body), &waiting); err != nil || code != http.StatusOK || len(waiting.Nodes) != 1 || !waiting.Nodes[0].Answered {
-		t.Fatalf("what waits: %d %v\n%s", code, err, body)
-	}
-	tok := owner.csrf(waitingPath)
-	if code, body, _ := owner.post(waitingAskPath, url.Values{"_csrf": {tok}, "action": {"drop"}, "listener": {"db"}, "entry": {"nothing"}}); code != http.StatusUnprocessableEntity {
-		t.Fatalf("dropping a database's save: %d %s", code, body)
-	}
-	if code, body, _ := owner.post(waitingAskPath, url.Values{"_csrf": {tok}, "action": {"burn"}, "listener": {"db"}}); code != http.StatusBadRequest {
-		t.Fatalf("an action there is none of: %d %s", code, body)
-	}
-	if code, body, _ := owner.post(waitingAskPath, url.Values{"_csrf": {tok}, "action": {"forget"}, "listener": {"mail"}, "position": {"99"}}); code != http.StatusUnprocessableEntity || !strings.Contains(body, "nothing is parked") {
-		t.Fatalf("dropping a parked save there is none of: %d %s", code, body)
 	}
 
 	// Logs: the owners'; its question put to the logs listener

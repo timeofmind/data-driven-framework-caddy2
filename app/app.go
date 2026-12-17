@@ -357,15 +357,8 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	}
 	// Stats → Server is in every app's admin area; Logs, under Advanced, when
 	// the routing names a log store (stats.go).
-	statsAt := statsServerPath
-	if p, _ := pages.Match(statsServerPath); p != nil {
-		statsAt = statsServerTaken // the app's own page there stays the app's
-	}
-	// Stats → Waiting saves is in every app's admin area (stats.go).
-	waitingAt := waitingPath
-	if p, _ := pages.Match(waitingPath); p != nil {
-		waitingAt = waitingPathTaken // the app's own page there stays the app's
-	}
+	// Both Stats pages are the admin package's.
+	statsAt, waitingAt := statsServerPath, waitingPath
 	logsAt := ""
 	if logsListenerName(reg) != "" {
 		logsAt = logsPath
@@ -501,7 +494,6 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	a.Reg.Compose = a.composeAgent
 	go a.watchSettings()
 	a.Reg.Connections = a.site.LiveConnections
-	go a.keepHours(a.bg) // each node keeps a summary of its own hours (stats.go)
 	go a.startGoogle(a.bg, 2*time.Minute)
 	if a.auth != nil {
 		go a.forgetOldLinks(a.bg) // a link's address held past its time by a node that stopped
@@ -637,10 +629,6 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 		a.wrap(rq, func(rq *request) error { return a.signin(rq, strings.TrimPrefix(path, signinRoute)) })
 	case path == mediaAPIPath || strings.HasPrefix(path, mediaAPIPath+"/"):
 		a.mediaAPI(rq, strings.Split(strings.Trim(strings.TrimPrefix(path, mediaAPIPath), "/"), "/"))
-	case path == statsNowPath:
-		a.wrap(rq, a.statsNow)
-	case path == waitingAskPath:
-		a.wrap(rq, a.waitingAsk)
 	case path == logsAskPath && a.logsPath != "":
 		a.wrap(rq, a.logsAsk)
 	case path == googleConnectPath && a.googlePath != "":
@@ -665,12 +653,8 @@ func (a *App) Handle(w http.ResponseWriter, r *http.Request) bool {
 		a.wrap(rq, a.agent)
 	case path == a.dataPath:
 		a.wrap(rq, a.dataAdmin)
-	case path == a.statsPath:
-		a.wrap(rq, a.statsAdmin)
 	case path == statsPath && a.statsPath != "":
 		http.Redirect(w, r, a.url(a.statsPath), http.StatusSeeOther) // the menu's own address: its first page
-	case path == a.waitingPath:
-		a.wrap(rq, a.waitingAdmin)
 	case a.logsPath != "" && path == a.logsPath:
 		a.wrap(rq, a.logsAdmin)
 	case a.googlePath != "" && path == a.googlePath:
