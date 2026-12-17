@@ -160,6 +160,15 @@ func TestAdminLink(t *testing.T) {
 	if code, _, _ := b2.get("/admin/services"); code != http.StatusOK {
 		t.Fatalf("signed in by the link: %d", code)
 	}
+	// The link may say where to land: a path of this app, nothing else.
+	for next, want := range map[string]string{"/admin/admins?x=1": "/admin/admins?x=1", "https://evil.example/": "/admin", "//evil.example": "/admin"} {
+		if code, _, h := newBrowser(t, srv).get(strings.TrimPrefix(link, srv.URL) + "?next=" + url.QueryEscape(next)); code != http.StatusSeeOther || h.Get("Location") != want {
+			t.Errorf("next=%s: %d %s, want %s", next, code, h.Get("Location"), want)
+		}
+	}
+	if _, _, h := newBrowser(t, srv).get(strings.TrimPrefix(link, srv.URL) + "?next=" + url.QueryEscape(`/\evil.example`)); strings.Contains(h.Get("Location"), "evil") {
+		t.Errorf("next=/\\evil.example: sent to %s", h.Get("Location"))
+	}
 	// Refused: another key; a login that is not an admin's; a key that is no link.
 	if _, err := host.EnterLink(ctx, srv.URL, "", []byte("other"), "admin@example.com"); err == nil || !strings.Contains(err.Error(), "401") {
 		t.Fatalf("another key: %v", err)
