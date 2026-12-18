@@ -24,6 +24,7 @@ import (
 	"github.com/timeofmind/data-driven-framework-go/ux"
 
 	_ "github.com/timeofmind/data-driven-framework-listeners/appbuilder"
+	_ "github.com/timeofmind/data-driven-framework-listeners/appdocs"
 	_ "github.com/timeofmind/data-driven-framework-listeners/cloudflare"
 	_ "github.com/timeofmind/data-driven-framework-listeners/diskredundancy"
 	_ "github.com/timeofmind/data-driven-framework-listeners/elasticsearch"
